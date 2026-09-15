@@ -1016,6 +1016,16 @@ paste silently discards whatever local predicates it had picked up.
   serialises numeric as a JSON *string*, which breaks the client types. The JSON therefore also
   carries decimals (`"2583618.00"`); the app's `Number()` absorbs it, but a `::bigint` cast in a
   verification query will not.
+- 🚨 **`computeOrderProfit` never takes its own net-revenue path.** `utils/orderProfit.ts` gates on
+  `typeof l.total === 'number'`, but `transformOrderItemFromDb` maps `order_items.total` →
+  **`line_total`** and `OrderItem` has no `total` field — so `hasLineTotals` is **always false** and
+  revenue falls back to `order.subtotal`, the **gross, pre-discount** base the 00109 rules above
+  forbid. Affects every client caller: Orders list, Orders export, `OrdersTable`, `OrderDetail` and the
+  Invoices export. **Invisible while nothing is discounted** (every order on this tenant has
+  `discount = 0`), which is why it went unnoticed; the first discounted order overstates Winst and
+  Marge by exactly the discount. Fix is one line (read `line_total` in `ProfitLine`), but it is a money
+  semantic across five surfaces — verify against 00109 and the per-line badges, which must keep summing
+  to the order figure. **Found 2026-09-15, not fixed.**
 
 ### Granular analytics filters
 Slice every tab by **customer / product / payment method / unit type / customer type** via
@@ -1212,7 +1222,7 @@ which returns null when the addresses match because documents must not print the
 The **"Exporteren"** button on list pages — separate from the document templates above.
 
 - **`components/ui/ExportMenu.tsx`** — button + dialog: format (PDF/Excel/CSV), column ticks, row scope,
-  PDF orientation. Choices persist in `localStorage` under `export:<storageKey>`.
+  PDF orientation, **Voorbeeld**. Choices persist in `localStorage` under `export:<storageKey>`.
 - **`components/documents/DataExportTemplate.tsx`** — generic PDF table, `orientation` prop (landscape
   ≈786pt for wide tables), `computeTotalsRow` "Totaal" footer for `summable` columns.
 - **`utils/export.ts`** — the CSV/Excel writers plus per-entity column definitions
@@ -1222,6 +1232,12 @@ The **"Exporteren"** button on list pages — separate from the document templat
 **Wiring:** pass `getAllData: () => Promise<T[]>` (the **full** filtered dataset, fetched lazily only
 for the "Alle resultaten" scope), optional `pageData` / `selectedData`, plus `totalCount`, `columns`,
 `filename`, `pdfTitle`, `storageKey`.
+
+`pageData` / `selectedData` are **`ScopeRows<T> = T[] | { count, resolve }`**. Pass the plain array
+when the rows are already in hand; pass the lazy form when building them costs a round trip (Invoices
+joins each document to its order). The **count travels with the resolver** because the scope radio has
+to label itself before anything is fetched — a lazy scope with no count renders "(0)" and reads as
+empty.
 
 **Notes:**
 - 🚨 **Column data must live on the row.** Values from a separate lookup (e.g. the Orders
@@ -1235,6 +1251,45 @@ for the "Alle resultaten" scope), optional `pageData` / `selectedData`, plus `to
 - `ExportMenu` supports **`variants`** (shape + its columns + its data paired, so a mismatch is
   unrepresentable) with per-variant preference keying (`export:<storageKey>:<variantKey>`), and a
   **`filterNotice`** — a filtered export is durable and forwardable, so the dialog says what is left out.
+- **Voorbeeld (PDF only)** renders the blob and shows it in a **sibling `<Modal>`** (iframe,
+  `#toolbar=1&navpanes=0`) with Afdrukken + Downloaden. Preview and export both go through
+  **`buildPdfBlob`**, so what is on screen cannot differ from what is saved.
+  - 🚨 **Previewing is not exporting**: it saves no prefs and never fires `onSelectionExported`.
+    *Downloading from the preview* does both, or the two paths disagree about whether the ticked rows
+    have been used. It hands out the **held blob**, never a second render.
+  - 🚨 **The preview Modal is a SIBLING, and the export dialog's `onClose` is guarded with
+    `previewUrl`.** `useEscapeKey` listens on `document` in the capture phase and calls
+    `stopPropagation()`, which does **not** suppress another listener on the *same* node — so one
+    Escape reaches both dialogs and would close the one underneath. The scroll lock itself is
+    ref-counted and stacks fine. Do not "fix" this inside `useOverlay`; Sheet-over-Modal relies on the
+    current behaviour.
+  - Object URLs are revoked on close, on `open === false` **and** on unmount. The `open === false` case
+    is load-bearing: `ListToolbar` keeps the headless copy mounted for the life of the page, so an
+    unmount-only revoke leaks until reload.
+  - `handleExport` closes the dialog **only on success** and shows an error line otherwise — the old
+    unconditional `finally` shut it with no file and no message.
+- **Invoices (`invoiceExportColumns`) exports the INVOICES, not the register.** One row per
+  **document**, joined to its order via `fetchOrdersByIds`, so the picker is the Orders column set.
+  - 🚨 **Keys are BARE, never dotted** (`profit`, not `order.profit`): `withoutOwnerOnlyColumns`
+    matches keys **exactly** and `computeTotalsRow` reads `row[key]`, so a nested owner-only key walks
+    straight past the COGS gate. `Invoices.tsx` therefore **flattens** the order onto the row.
+  - 🚨 **Grain: per document, not per order.** An order with an invoice *and* a pakbon contributes two
+    rows and double-counts in the summable "Totaal" footer. The `filterNotice` says so when no Type
+    filter is set.
+  - A missing order leaves the money cells **undefined, not 0**, so `computeTotalsRow`'s `Number()`
+    skips them. `documents_list` INNER JOINs `orders` and excludes trashed ones, so this only happens
+    on a trash between page load and export click.
+  - `storageKey` is **`invoices`** (was `documents`). All five old keys survive in the new set, so
+    reusing the key would have left anyone who had exported before silently stuck on five columns.
+- **`services/orders.ts` → `orderListSelect`** is the shared select for `fetchOrders` *and*
+  `fetchOrdersByIds`, so the two cannot drift. `fetchOrdersByIds` **chunks at 150 ids** (PostgREST puts
+  the `.in()` list in the query string; a few thousand UUIDs is a 414) and maps through
+  `transformOrderFromDb` — that is what renames `tax` → `tax_amount` and `discount` →
+  `discount_amount`, which is the only reason the order column keys resolve at all. No hidden-order
+  predicate: `orders_select_admin` is RLS, so a manager's chunk simply comes back short.
+- 🚨 **`fetchAllDocumentsForExport` must not `select('*')`** — that drags every document's frozen
+  `snapshot` JSONB (tens of kB each) across the wire for a spreadsheet that never opens it. It selects
+  `DocumentExportRow`'s columns; the view already exposes `customer_name` / `order_number`.
 - **Price lists** export as *Per eenheid* (row per product+unit) or *Per product* (a price column per
   unit). Constants in `constants/unitTypes.ts`; **`ProductForm`'s `ALL_UNIT_TYPES` keeps its own order
   deliberately** — it picks the fallback default unit, so its order is behaviour.

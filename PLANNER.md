@@ -1525,3 +1525,51 @@ send buttons on `/overdue`, so they stay visible when a toggle is off.
 - 🚨 **No em dashes in user-visible copy** — swept out of all three locales, PDF and email copy, the
   edge functions and the public site; now a rule in `CLAUDE.md` → Conventions. The lone `—` standing
   in for an empty table/PDF cell was deliberately kept.
+
+---
+
+## September 2026 — Invoices export + the catch-weight column order
+
+Two changes the client asked for on 2026-09-15.
+
+### The Invoices export now exports the invoices
+
+`/invoices` had an Exporteren button that produced the **document register**: documentnummer, type,
+klant, bestelnummer, datum. Five columns, no amounts. The client's verdict was that it was useless,
+and he was right: the register is read for what is owed, by whom, on which order.
+
+Each export row is now **one document joined to its order**, so the column picker is the Orders one
+(klant, klanttype, status, betaalmethode, subtotaal, BTW, totaal, plus owner-only inkoopwaarde /
+winst / marge) alongside documentnummer, type and documentdatum. Column keys and formatters are
+deliberately identical to `orderExportColumns`, so a row here and a row on `/orders` are comparable.
+
+🚨 Three rules discovered on the way, all now in `CLAUDE.md` → *Data Export*: export column keys must
+stay **bare, never dotted** (the owner-only gate matches exactly, so `order.profit` would leak COGS);
+the export's grain is **per document, not per order**, so an order with an invoice *and* a pakbon
+double-counts in the totals footer (the dialog says so); and `fetchAllDocumentsForExport` must never
+`select('*')`, which was dragging every frozen snapshot JSONB across the wire.
+
+### Voorbeeld before download or print
+
+The same dialog can now render the PDF and show it before it lands in the downloads folder, with
+Afdrukken and Downloaden beside it. It lives in the shared `ExportMenu`, so Bestellingen, Producten,
+Klanten, Prijslijsten and Auditlogboek got it at the same time. Preview and export go through one
+`buildPdfBlob`, so the file cannot differ from what was on screen. Previewing deliberately saves no
+preferences and does not consume the ticked rows; downloading from the preview does both.
+
+### Aantal before Stuk (kg)
+
+The five customer documents printed `Stuk (kg) | Aantal`. The client reads a line as
+**aantal x stuk x prijs per kg**, so the two were swapped. `Aantal` was also the only numeric column
+in the table that was not right-aligned (left on factuur/proforma/creditnota, centred on
+orderbevestiging/pakbon); left alone, the swap would have put the two factors of the multiplication
+at opposite edges of their pair. Both are right-aligned now.
+
+### TODO — client feedback ⏳
+1. `/invoices` → Exporteren: are the default-on columns the right ones? Subtotaal and BTW start
+   **off** to keep a first PDF readable on portrait A4; everything is one tick away.
+2. Does he want the register export **limited to facturen**, or is one row per document (with the
+   Type column) what he expects? This decides whether the double-count notice can go.
+3. Confirm the three-column reading on a real döner order: `35 | 7 | EUR 4,70 / kg`.
+4. The export dialog forgets remembered columns once, on purpose: the preferences moved to a new
+   storage key so nobody stayed silently stuck on the old five columns.
