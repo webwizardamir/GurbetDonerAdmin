@@ -169,13 +169,31 @@ export async function fetchDocumentCustomers(): Promise<string[]> {
   return Array.from(seen)
 }
 
+/**
+ * The columns the register export actually reads. Deliberately NOT the whole
+ * row: `documents.snapshot` is a frozen JSONB blob of tens of kB per document,
+ * and a select('*') here dragged every one of them across the wire for a
+ * spreadsheet that never opened them. The view already exposes customer_name
+ * and order_number as real columns.
+ *
+ * DocumentListRow is structurally assignable to this, so the page and selection
+ * export scopes feed the same mapper as "all results".
+ */
+export type DocumentExportRow = Pick<
+  DocumentListRow,
+  'id' | 'document_number' | 'document_type' | 'generated_at' | 'order_id' | 'customer_name' | 'order_number'
+>
+
 /** All rows matching the current filters (every page) — for "export all". */
-export async function fetchAllDocumentsForExport(f: DocumentListFilters): Promise<DocumentListRow[]> {
-  let q = supabase.from('documents_list').select('*').order('generated_at', { ascending: false })
+export async function fetchAllDocumentsForExport(f: DocumentListFilters): Promise<DocumentExportRow[]> {
+  let q = supabase
+    .from('documents_list')
+    .select('id, document_number, document_type, generated_at, order_id, customer_name, order_number')
+    .order('generated_at', { ascending: false })
   q = applyDocumentFilters(q, f, true)
   const { data, error } = await q.limit(100000)
   if (error) throw error
-  return (data as DocumentListRow[]) ?? []
+  return (data as DocumentExportRow[]) ?? []
 }
 
 // Document info for orders list view

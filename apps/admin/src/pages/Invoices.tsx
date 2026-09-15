@@ -19,6 +19,7 @@ import {
   rebuildDocumentData,
   type InvoiceData,
   type DocumentListRow,
+  type DocumentExportRow,
 } from '../services/documents'
 import { supabase } from '../services/supabase'
 import type { Document, DocumentType } from '../types'
@@ -33,8 +34,9 @@ import { renderDocumentBlob } from '../utils/renderDocumentBlob'
 import InvoiceStats from '../components/documents/InvoiceStats'
 import { InvoiceTableRow, InvoiceMobileCard } from '../components/documents/InvoiceRow'
 import OrderDetail from '../components/orders/OrderDetail'
-import { fetchOrderById, type OrderWithItems } from '../services/orders'
-import { documentExportColumns } from '../utils/export'
+import { fetchOrderById, fetchOrdersByIds, type OrderWithItems } from '../services/orders'
+import { invoiceExportColumns, withoutOwnerOnlyColumns } from '../utils/export'
+import { computeOrderProfit } from '../utils/orderProfit'
 import { shareOrDownloadBlob } from '../utils/shareBlob'
 import ExportMenu from '../components/ui/ExportMenu'
 import ListToolbar, { type ToolbarAction } from '../components/ui/ListToolbar'
@@ -120,7 +122,7 @@ const PAGE_SIZE = 50
 
 export default function Invoices() {
   const { t } = useTranslation()
-  const { canDelete } = usePermission('documents')
+  const { canDelete, isOwner } = usePermission('documents')
   // View state lives in the URL so opening an order from a row and coming back
   // restores the page + filters (see useUrlListState).
   const [urlInit, setUrlState] = useUrlListState({
@@ -339,24 +341,79 @@ export default function Invoices() {
     } finally { setBulkProcessing(false) }
   }
 
-  const mapDocForExport = (doc: Document) => {
-    const { customerName, orderNumber } = getSnapshotData(doc)
-    return {
+  const invoiceExportColumnsGated = useMemo(
+    () => (isOwner ? invoiceExportColumns : withoutOwnerOnlyColumns(invoiceExportColumns)),
+    [isOwner],
+  )
+
+  /**
+   * One document row, flattened together with its order. The register is read
+   * for what is owed, by whom, on which order, so the export carries the same
+   * columns as the Orders one - and flat, because withoutOwnerOnlyColumns
+   * matches keys EXACTLY and computeTotalsRow reads row[key]. A nested
+   * `order.profit` would slip straight past the owner gate.
+   *
+   * `order` is optional only to survive a race: documents_list INNER JOINs
+   * orders and excludes trashed ones (00114), so a listed document always had a
+   * live order when the page loaded. If it is gone by export time the money
+   * cells stay EMPTY (undefined, not 0, so computeTotalsRow's Number() skips
+   * them rather than booking a zero) and the document keeps its row - dropping
+   * a document from its own register would be the worse lie.
+   */
+  const mapDocForExport = (doc: DocumentExportRow, order?: OrderWithItems) => {
+    const base = {
       document_number: doc.document_number,
       document_type: doc.document_type,
-      customer_name: customerName,
-      order_number: orderNumber,
       generated_at: doc.generated_at,
+      order_number: order?.order_number || doc.order_number || '',
+      order_date: order?.order_date,
+      // Snapshot name first, deliberately: it is what the register shows on
+      // screen and what is printed on the document, so a renamed customer
+      // exports under the name that was invoiced.
+      customer_name: doc.customer_name || order?.customer?.company_name || '',
+      customer_type: order?.customer?.customer_type ?? '',
+      // A trashed order cannot appear in documents_list, but a trash between
+      // load and export can - mirror Orders.tsx and show the parked status
+      // rather than a wall of "Geannuleerd".
+      status: order ? (order.deleted_at ? (order.pre_trash_status || order.status) : order.status) : '',
+      payment_method: order?.payment_method ?? '',
+      subtotal: order?.subtotal,
+      tax_amount: order?.tax_amount,
+      total: order?.total,
+      delivery_notes: order?.delivery_notes ?? '',
     }
+    // Strip the DATA, not just the column: an exported file is durable and
+    // forwardable, so hiding the column alone would be theatre.
+    if (!isOwner || !order) return base
+    const p = computeOrderProfit(order)
+    return { ...base, total_cost: p.totalCost, profit: p.profit, margin_pct: p.margin }
+  }
+
+  const buildExportRows = async (docs: DocumentExportRow[]) => {
+    const orders = await fetchOrdersByIds(
+      docs.map(d => d.order_id).filter((v): v is string => !!v),
+    )
+    const byId = new Map(orders.map(o => [o.id, o]))
+    return docs.map(d => mapDocForExport(d, d.order_id ? byId.get(d.order_id) : undefined))
   }
 
   // "All results" export fetches every matching row across all pages; selected
   // export uses every ticked row — including ones picked under an earlier
   // search and no longer on screen (useRowSelection stores the row).
-  const getAllExportData = async () => (await fetchAllDocumentsForExport(filters)).map(mapDocForExport)
+  const getAllExportData = async () => buildExportRows(await fetchAllDocumentsForExport(filters))
+
+  // LAZY on purpose ({ count, resolve } rather than a plain array): turning
+  // these rows into export rows means a second round trip carrying every
+  // order_items row of up to 50 orders, and nobody should pay that on a page
+  // view they never export from. The count is what the scope radio needs, and
+  // it is free.
+  const pageExportData = useMemo(
+    () => ({ count: documents.length, resolve: () => buildExportRows(documents) }),
+    [documents, isOwner], // eslint-disable-line react-hooks/exhaustive-deps
+  )
   const selectedExportData = useMemo(
-    () => selectedDocs.map(mapDocForExport),
-    [selectedDocs],
+    () => ({ count: selectedDocs.length, resolve: () => buildExportRows(selectedDocs) }),
+    [selectedDocs, isOwner], // eslint-disable-line react-hooks/exhaustive-deps
   )
 
   const handleTypeFilterClick = (type: DocumentType) => {
@@ -419,6 +476,20 @@ export default function Invoices() {
     },
   ], [t, typeFilter, dateRangePreset, customers, customerFilter])
 
+  // An exported file is durable and forwardable, so the last screen before it
+  // leaves says what is being left out.
+  const exportNotice = useMemo(() => {
+    const lines: string[] = []
+    const filtered = !!(filters.search || filters.type || filters.customer || filters.dateStart || filters.dateEnd)
+    if (filtered) lines.push(t('documents.export.filteredNotice'))
+    // One row per DOCUMENT, so an order carrying an invoice AND a pakbon is
+    // counted twice in the summable columns' "Totaal" row.
+    if (!typeFilter) lines.push(t('documents.export.typeMixNotice'))
+    return lines.length
+      ? <>{lines.map((l, i) => <p key={i} className={i ? 'mt-1' : ''}>{l}</p>)}</>
+      : undefined
+  }, [filters, typeFilter, t])
+
   const toolbarActions = useMemo<ToolbarAction[]>(() => [{
     id: 'export',
     label: t('common.export'),
@@ -430,13 +501,15 @@ export default function Invoices() {
       <ExportMenu
         variant={mode === 'menuitem' ? 'menuitem' : 'button'}
         getAllData={getAllExportData}
+        pageData={pageExportData}
         selectedData={selectedExportData}
         onSelectionExported={clearSelection}
         totalCount={total}
-        columns={documentExportColumns as never}
+        columns={invoiceExportColumnsGated as never}
+        filterNotice={exportNotice}
         filename={`${t('documents.export.filename')}_${ymdInAms()}`}
         pdfTitle="Documenten"
-        storageKey="documents"
+        storageKey="invoices"
       />
     ),
     // Mounted at the toolbar root so the ⋮ menu closing cannot unmount it.
@@ -445,14 +518,16 @@ export default function Invoices() {
         headless
         open={open}
         onOpenChange={o => { if (!o) onClose() }}
-                getAllData={getAllExportData}
+        getAllData={getAllExportData}
+        pageData={pageExportData}
         selectedData={selectedExportData}
         onSelectionExported={clearSelection}
         totalCount={total}
-        columns={documentExportColumns as never}
+        columns={invoiceExportColumnsGated as never}
+        filterNotice={exportNotice}
         filename={`${t('documents.export.filename')}_${ymdInAms()}`}
         pdfTitle="Documenten"
-        storageKey="documents"
+        storageKey="invoices"
       />
     ),
     // `filters` is load-bearing here: the ExportMenu closes over
@@ -460,7 +535,7 @@ export default function Invoices() {
     // different filter with the same result count reuses the memo and exports
     // the PREVIOUS filter's rows — and an export file is durable and forwarded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }], [t, total, selectedExportData, filters, clearSelection])
+  }], [t, total, pageExportData, selectedExportData, filters, clearSelection, invoiceExportColumnsGated, exportNotice])
 
   // ─── Render ───────────────────────────────────────────
 

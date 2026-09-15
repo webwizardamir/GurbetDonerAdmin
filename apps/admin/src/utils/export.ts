@@ -570,23 +570,67 @@ export const customerItemsSummaryExportColumns = [
   { key: 'total_profit',   header: 'Winst',          format: (v: unknown) => formatExportCurrency(v as number), summable: true },
 ]
 
-// Documents export columns
-export const documentExportColumns = [
+const DOCUMENT_TYPE_LABELS: Record<string, string> = {
+  invoice: 'Factuur',
+  proforma: 'Proforma',
+  credit_note: 'Creditnota',
+  packing_slip: 'Pakbon',
+  order_confirmation: 'Orderbevestiging',
+  payment_reminder: 'Betalingsherinnering',
+}
+
+/**
+ * Invoices register export: ONE ROW PER DOCUMENT, joined to its order.
+ *
+ * The old five-column version answered "which documents exist", which is not
+ * what the register is read for: what is owed, by whom, on which order. Every
+ * order column below uses the SAME key and the SAME formatter as
+ * orderExportColumns, so a row here and a row there are comparable and the
+ * owner-only gate needs no new entries in OWNER_ONLY_EXPORT_KEYS.
+ *
+ * Keys are BARE, never dotted (`profit`, not `order.profit`).
+ * withoutOwnerOnlyColumns matches keys EXACTLY, so a dotted owner-only key
+ * would slip straight past the gate; computeTotalsRow reads row[key] for the
+ * same reason. Invoices.tsx therefore flattens the joined order onto the row.
+ *
+ * GRAIN: an order carrying an invoice AND a packing slip contributes TWO rows,
+ * so the summable money columns double-count it. Narrow with the register's own
+ * Type filter before reading the "Totaal" row. The export dialog says so via
+ * Invoices.tsx's filterNotice.
+ *
+ * No pdfWidth on purpose: DataExportTemplate treats `width` as FIXED and splits
+ * only the remainder among the rest, so a hardcoded set stops adapting the
+ * moment the user unticks a column and can push the flex columns to the 20pt
+ * floor. pdfAlign is layout-neutral, so money right-aligns.
+ */
+export const invoiceExportColumns = [
   { key: 'document_number', header: 'Documentnummer' },
-  { key: 'document_type', header: 'Type', format: (v: unknown) => {
-    const typeMap: Record<string, string> = {
-      invoice: 'Factuur',
-      proforma: 'Proforma',
-      credit_note: 'Creditnota',
-      packing_slip: 'Pakbon',
-      order_confirmation: 'Orderbevestiging',
-      payment_reminder: 'Betalingsherinnering',
-    }
-    return typeMap[v as string] || (v as string)
-  }},
+  { key: 'document_type', header: 'Type', format: (v: unknown) => DOCUMENT_TYPE_LABELS[v as string] || (v as string) },
+  // NOT "Factuurdatum": the register also holds proforma's, pakbonnen and
+  // creditnota's, and a pakbon row under that header is simply wrong.
+  { key: 'generated_at', header: 'Documentdatum', format: (v: unknown) => formatExportDateTime(v as string) },
+  { key: 'order_number', header: 'Ordernummer' },
+  { key: 'order_date', header: 'Orderdatum', format: (v: unknown) => formatExportDate(v as string), defaultOff: true },
   { key: 'customer_name', header: 'Klant' },
-  { key: 'order_number', header: 'Bestelnummer' },
-  { key: 'generated_at', header: 'Datum', format: (v: unknown) => formatExportDateTime(v as string) },
+  { key: 'customer_type', header: 'Klanttype', format: (v: unknown) => customerTypeLabel(v as string), defaultOff: true },
+  { key: 'status', header: 'Status', format: (v: unknown) => orderStatusLabelNl(v as string) },
+  { key: 'payment_method', header: 'Betaalmethode', format: (v: unknown) => {
+    if (v === 'cash') return 'Contant'
+    if (v === 'bank') return 'Bank'
+    return ''
+  }},
+  { key: 'subtotal', header: 'Subtotaal', format: (v: unknown) => formatExportCurrency(v as number), summable: true, pdfAlign: 'right' as const, defaultOff: true },
+  { key: 'tax_amount', header: 'BTW', format: (v: unknown) => formatExportCurrency(v as number), summable: true, pdfAlign: 'right' as const, defaultOff: true },
+  { key: 'total', header: 'Totaal', format: (v: unknown) => formatExportCurrency(v as number), summable: true, pdfAlign: 'right' as const },
+  // OWNER ONLY (OWNER_ONLY_EXPORT_KEYS). Real fields on the row, attached by
+  // Invoices.tsx via computeOrderProfit - a value that only exists inside
+  // format() sums to zero, because computeTotalsRow reads row[key].
+  { key: 'total_cost', header: 'Inkoopwaarde', format: (v: unknown) => formatExportCurrency(v as number), summable: true, pdfAlign: 'right' as const },
+  { key: 'profit', header: 'Winst', format: (v: unknown) => formatExportCurrency(v as number), summable: true, pdfAlign: 'right' as const },
+  // Deliberately NOT summable: computeTotalsRow can only add, and a sum of
+  // margins is meaningless. Blank in the "Totaal" row - expected.
+  { key: 'margin_pct', header: 'Marge %', format: (v: unknown) => formatExportPercent(v as number), pdfAlign: 'right' as const },
+  { key: 'delivery_notes', header: 'Bezorgnotities', defaultOff: true },
 ]
 
 // Audit log export columns

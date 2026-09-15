@@ -288,7 +288,9 @@
     "moveDown": "Sütunu aşağı taşı",
     "reset": "Varsayılanlara dön",
     "atLeastOneColumn": "En az bir sütun seçin.",
-    "run": "Dışa aktar"
+    "run": "Dışa aktar",
+    "previewTitle": "Dışa aktarma önizlemesi",
+    "failed": "Dışa aktarma başarısız oldu. Lütfen tekrar deneyin."
   },
   "nav": {
     "dashboard": "Panel",
@@ -1020,7 +1022,9 @@
       "openOutbox": "Outbox'ta görüntüle"
     },
     "export": {
-      "filename": "belgeler"
+      "filename": "belgeler",
+      "filteredNotice": "Yalnızca geçerli filtrelere uyan belgeler dışa aktarılır.",
+      "typeMixNotice": "Belge başına bir satır: birden fazla belgesi olan bir sipariş toplam satırında birden fazla kez sayılır. Temiz bir toplam için tek bir türe göre filtreleyin."
     }
   },
   "analytics": {

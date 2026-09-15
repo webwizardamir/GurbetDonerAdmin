@@ -288,7 +288,9 @@
     "moveDown": "Kolom omlaag",
     "reset": "Standaardinstellingen",
     "atLeastOneColumn": "Selecteer minimaal één kolom.",
-    "run": "Exporteren"
+    "run": "Exporteren",
+    "previewTitle": "Voorbeeld van de export",
+    "failed": "Exporteren is mislukt. Probeer het opnieuw."
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -1020,7 +1022,9 @@
       "openOutbox": "Bekijk in Outbox"
     },
     "export": {
-      "filename": "documenten"
+      "filename": "documenten",
+      "filteredNotice": "Alleen de documenten die aan de huidige filters voldoen worden geëxporteerd.",
+      "typeMixNotice": "Eén regel per document: een bestelling met meerdere documenten telt in de totaalregel meerdere keren mee. Filter op één type voor een zuiver totaal."
     }
   },
   "analytics": {

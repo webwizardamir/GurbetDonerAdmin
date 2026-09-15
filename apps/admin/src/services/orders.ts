@@ -367,6 +367,65 @@ async function buildSearchOr(term: string): Promise<string> {
 }
 
 // Fetch orders with filters and pagination
+/**
+ * The select fetchOrders uses, extracted so fetchOrdersByIds cannot drift from
+ * it. Both are load-bearing: computeOrderProfit needs
+ * items.{quantity,cost_cents,total,tax_amount}, and every consumer reads the
+ * embedded customer (company_name, customer_type).
+ *
+ * `customerJoin` is the only variable part: it must be `!inner` when the caller
+ * filters on a customers column, or the nested .eq/.in does not restrict parent
+ * rows.
+ */
+function orderListSelect(customerJoin: string): string {
+  return `
+      id, order_number, customer_id, status, payment_method,
+      subtotal, discount, discount_type, discount_value, tax, total, order_date, invoice_date,
+      woo_invoice_number, woo_invoice_date, refund_amount, deleted_at, pre_trash_status,
+      hidden_from_managers,
+      delivery_notes, internal_notes, created_at, updated_at, created_by,
+      customer:${customerJoin}(id, company_name, contact_person, customer_type, billing_country, vat_number),
+      items:order_items(id, product_id, product_name, product_sku, quantity, unit_price, cost_cents, discount_amount, discount_type, discount_value, tax_rate, tax_amount, total, unit_type, notes),
+      refunds:order_refunds(id, woo_refund_id, woo_credit_note_number, refund_date, amount, reason)
+    `
+}
+
+/**
+ * Orders by id, in the same OrderWithItems shape fetchOrders returns (same
+ * select, same transformOrderFromDb) - so computeOrderProfit, the customer
+ * embed and the export column keys all work identically. Used by the Invoices
+ * register export, which joins each document to its order.
+ *
+ * Chunked because PostgREST takes the id list in the QUERY STRING: one .in()
+ * over a few thousand UUIDs is a 414 long before it is a slow query. 150 ids is
+ * ~5.5 KB of URL plus the select, comfortably inside the 8 KB request line every
+ * proxy in front of PostgREST accepts.
+ *
+ * No hidden_from_managers predicate on purpose: orders_select_admin (00095) is
+ * RLS, so a shop manager's chunk simply comes back short, exactly like the list.
+ * Result order is not meaningful across chunks - key the result by id.
+ */
+export async function fetchOrdersByIds(ids: string[]): Promise<OrderWithItems[]> {
+  // Several documents (invoice + pakbon + creditnota) can share one order.
+  const unique = [...new Set(ids.filter(Boolean))]
+  if (unique.length === 0) return []
+
+  const CHUNK_SIZE = 150
+  const out: OrderWithItems[] = []
+  for (let i = 0; i < unique.length; i += CHUNK_SIZE) {
+    const { data, error } = await supabase
+      .from('orders')
+      .select(orderListSelect('customers!customer_id'))
+      .in('id', unique.slice(i, i + CHUNK_SIZE))
+    if (error) throw error
+    for (const row of ((data || []) as unknown as DbOrderRow[])) {
+      const order = transformOrderFromDb(row)
+      if (order) out.push(order)
+    }
+  }
+  return out
+}
+
 export async function fetchOrders(filters: OrderFilters = {}): Promise<OrderWithItems[]> {
   const statuses = expandStatusFilter(asFilterArray(filters.status))
   const paymentMethods = asFilterArray(filters.paymentMethod)
@@ -382,16 +441,7 @@ export async function fetchOrders(filters: OrderFilters = {}): Promise<OrderWith
   // Fetch orders with customer and items relations
   let query = supabase
     .from('orders')
-    .select(`
-      id, order_number, customer_id, status, payment_method,
-      subtotal, discount, discount_type, discount_value, tax, total, order_date, invoice_date,
-      woo_invoice_number, woo_invoice_date, refund_amount, deleted_at, pre_trash_status,
-      hidden_from_managers,
-      delivery_notes, internal_notes, created_at, updated_at, created_by,
-      customer:${customerJoin}(id, company_name, contact_person, customer_type, billing_country, vat_number),
-      items:order_items(id, product_id, product_name, product_sku, quantity, unit_price, cost_cents, discount_amount, discount_type, discount_value, tax_rate, tax_amount, total, unit_type, notes),
-      refunds:order_refunds(id, woo_refund_id, woo_credit_note_number, refund_date, amount, reason)
-    `)
+    .select(orderListSelect(customerJoin))
     // A Concept (draft) order is unfinished work that needs a human to come back
     // to it, so it is PINNED above everything else regardless of its date — it
     // would otherwise sink down the list (and off page 1) as newer orders come

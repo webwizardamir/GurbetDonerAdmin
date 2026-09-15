@@ -10,6 +10,8 @@ import {
   RotateCcw,
   ChevronUp,
   ChevronDown,
+  Eye,
+  Printer,
 } from 'lucide-react'
 import Modal from './Modal'
 import {
@@ -17,6 +19,7 @@ import {
   exportToExcelGeneric,
 } from '../../utils/export'
 import { fetchDocumentSettings } from '../../services/documents'
+import { downloadBlob, shareOrDownloadBlob } from '../../utils/shareBlob'
 import type { DataExportColumn } from '../documents/DataExportTemplate'
 
 export type ExportColumn<T> = {
@@ -57,11 +60,29 @@ export interface ExportVariant<T> {
   pdfTitle?: string
 }
 
+/**
+ * The rows for one scope: either the rows themselves, or a count plus a
+ * resolver for when building them is expensive.
+ *
+ * The count travels WITH the resolver because the scope radio has to label
+ * itself ("Huidige pagina (50)") before anything is fetched - a lazy scope with
+ * no count would render "(0)" and read as empty. The Invoices register uses the
+ * lazy form: turning 50 documents into export rows means joining them to their
+ * orders, and nobody should pay for that on a page view they never export from.
+ */
+export type ScopeRows<T> = T[] | { count: number; resolve: () => Promise<T[]> }
+
+const scopeCount = <T,>(d?: ScopeRows<T>): number | undefined =>
+  d === undefined ? undefined : Array.isArray(d) ? d.length : d.count
+
+const scopeRows = async <T,>(d?: ScopeRows<T>): Promise<T[]> =>
+  d === undefined ? [] : Array.isArray(d) ? d : await d.resolve()
+
 interface ExportMenuBaseProps<T> {
   /** Rows currently loaded on the visible page (omit when not paginated). */
-  pageData?: T[]
+  pageData?: ScopeRows<T>
   /** Hand-picked rows (omit when the page has no row selection). */
-  selectedData?: T[]
+  selectedData?: ScopeRows<T>
   /**
    * Called after an export that SUCCEEDED and whose scope was the hand-picked
    * rows — the page passes its `clearSelection`, so ticking rows and exporting
@@ -203,7 +224,21 @@ export default function ExportMenu<T>({
     if (openProp === undefined) setOpenState(next)
     onOpenChange?.(next)
   }
-  const [busy, setBusy] = useState(false)
+  // Which action is running, not just "something is". Two buttons can start
+  // work now, and a shared boolean spun both of them.
+  const [busyAction, setBusyAction] = useState<null | 'export' | 'preview'>(null)
+  const busy = busyAction !== null
+  const [error, setError] = useState<string | null>(null)
+
+  // The rendered PDF, held with its blob: Downloaden and Afdrukken must hand
+  // out the exact bytes on screen, never a second render.
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const previewRef = useRef<{ url: string; blob: Blob } | null>(null)
+  const setPreview = (next: { url: string; blob: Blob } | null) => {
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current.url)
+    previewRef.current = next
+    setPreviewUrl(next?.url ?? null)
+  }
 
   const [variantKey, setVariantKey] = useState<string>(() => variants?.[0]?.key ?? '')
   const activeVariant = variants?.find(v => v.key === variantKey) ?? variants?.[0]
@@ -236,7 +271,7 @@ export default function ExportMenu<T>({
   const [selectedCols, setSelectedCols] = useState<string[]>(defaultKeys)
   const [scope, setScope] = useState<Scope>('all')
 
-  const hasSelection = (selectedData?.length ?? 0) > 0
+  const hasSelection = (scopeCount(selectedData) ?? 0) > 0
   const hasPage = pageData !== undefined
 
   // Extracted from the open-effect so switching shape can reuse it. A second
@@ -270,6 +305,18 @@ export default function ExportMenu<T>({
     applyPrefsFor(v)
     setScope(hasSelection ? 'selected' : 'all')
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Closing the dialog drops the preview. Unmount is NOT enough on its own:
+  // ListToolbar keeps the headless copy mounted for the life of the page, so a
+  // preview taken from the overflow menu would hold its object URL until the
+  // next full reload.
+  useEffect(() => {
+    if (!open) { setPreview(null); setError(null) }
+  }, [open])
+
+  useEffect(() => () => {
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current.url)
+  }, [])
 
   const selectVariant = (v: ExportVariant<T>) => {
     setVariantKey(v.key)
@@ -347,22 +394,111 @@ export default function ExportMenu<T>({
   }
 
   const resolveRows = async (): Promise<T[]> => {
-    if (scope === 'selected') return selectedData ?? []
-    if (scope === 'page') return pageData ?? []
+    if (scope === 'selected') return await scopeRows(selectedData)
+    if (scope === 'page') return await scopeRows(pageData)
     return await effGetAllData!()
   }
 
   const stripPdfMeta = (cols: ExportColumn<T>[]) =>
     cols.map(({ key, header, format: fmt, summable }) => ({ key, header, format: fmt, summable }))
 
+  /**
+   * The ONE place a data-export PDF is rendered. Preview and export both go
+   * through it, so what the user looked at cannot differ from what they saved.
+   */
+  const buildPdfBlob = async (rows: T[]): Promise<Blob> => {
+    const [{ pdf }, { default: DataExportTemplate }, settings] = await Promise.all([
+      import('@react-pdf/renderer'),
+      import('../documents/DataExportTemplate'),
+      fetchDocumentSettings(),
+    ])
+
+    const pdfColumns: DataExportColumn<T>[] = orderedSelectedColumns.map(c => ({
+      key: c.key,
+      header: c.header,
+      format: c.format,
+      summable: c.summable,
+      width: c.pdfWidth,
+      align: c.pdfAlign,
+    }))
+
+    return pdf(
+      <DataExportTemplate<T>
+        title={effPdfTitle}
+        data={rows}
+        columns={pdfColumns}
+        company={settings}
+        orientation={orientation}
+        brandColor={pdfBrandColor}
+        brandColorDark={pdfBrandColorDark}
+      />
+    ).toBlob()
+  }
+
+  /** Remembered choices are written when a FILE LEAVES THE APP, never on a preview. */
+  const persistPrefs = () => {
+    savePrefs(prefsKey(storageKey, activeVariant?.key), { columns: selectedCols, format, orientation })
+    if (activeVariant) {
+      try { localStorage.setItem(variantMemoKey(storageKey), activeVariant.key) } catch { /* ignore */ }
+    }
+  }
+
+  const handlePreview = async () => {
+    if (orderedSelectedColumns.length === 0) return
+    setBusyAction('preview')
+    setError(null)
+    try {
+      // No persistPrefs() and no onSelectionExported(): nothing left the app.
+      // Prefs record what you EXPORTED, and the ticked rows are still unused.
+      const blob = await buildPdfBlob(await resolveRows())
+      setPreview({ url: URL.createObjectURL(blob), blob })
+    } catch (err) {
+      console.error(err)
+      setError(t('export.failed'))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  // Downloading from the preview IS an export: the same durable, forwardable
+  // file leaves the app, so it saves prefs and consumes the selection exactly
+  // like the Exporteren button. Anything else and the two paths disagree about
+  // whether the ticked rows have been used.
+  const handleDownloadPreview = () => {
+    const p = previewRef.current
+    if (!p) return
+    persistPrefs()
+    downloadBlob(p.blob, `${effFilename}.pdf`)
+    if (scope === 'selected') onSelectionExported?.()
+    setPreview(null)
+    setOpen(false)
+  }
+
+  const handlePrintPreview = () => {
+    const p = previewRef.current
+    if (!p) return
+    // Opened synchronously inside the tap so mobile browsers don't score it as
+    // a programmatic popup (same rule as DocumentGenerator.handlePrint). The
+    // blob already exists, so unlike there, nothing async runs before open().
+    const w = window.open(p.url, '_blank')
+    if (!w) {
+      // Popup blocked. Hand them the file rather than navigating the admin tab
+      // away from itself.
+      void shareOrDownloadBlob(p.blob, `${effFilename}.pdf`)
+      return
+    }
+    w.onload = () => {
+      try { w.print() } catch { /* mobile PDF viewers ignore programmatic print */ }
+    }
+  }
+
   const handleExport = async () => {
     if (orderedSelectedColumns.length === 0) return
-    setBusy(true)
+    setBusyAction('export')
+    setError(null)
+    let ok = false
     try {
-      savePrefs(prefsKey(storageKey, activeVariant?.key), { columns: selectedCols, format, orientation })
-      if (activeVariant) {
-        try { localStorage.setItem(variantMemoKey(storageKey), activeVariant.key) } catch { /* ignore */ }
-      }
+      persistPrefs()
       const rows = await resolveRows()
 
       if (format === 'excel') {
@@ -378,53 +514,23 @@ export default function ExportMenu<T>({
           `${effFilename}.csv`,
         )
       } else {
-        const [{ pdf }, { default: DataExportTemplate }, settings] = await Promise.all([
-          import('@react-pdf/renderer'),
-          import('../documents/DataExportTemplate'),
-          fetchDocumentSettings(),
-        ])
-
-        const pdfColumns: DataExportColumn<T>[] = orderedSelectedColumns.map(c => ({
-          key: c.key,
-          header: c.header,
-          format: c.format,
-          summable: c.summable,
-          width: c.pdfWidth,
-          align: c.pdfAlign,
-        }))
-
-        const element = (
-          <DataExportTemplate<T>
-            title={effPdfTitle}
-            data={rows}
-            columns={pdfColumns}
-            company={settings}
-            orientation={orientation}
-            brandColor={pdfBrandColor}
-            brandColorDark={pdfBrandColorDark}
-          />
-        )
-
-        const blob = await pdf(element).toBlob()
-        const url = URL.createObjectURL(blob)
-        const link = document.createElement('a')
-        link.href = url
-        link.download = `${effFilename}.pdf`
-        document.body.appendChild(link)
-        link.click()
-        document.body.removeChild(link)
-        URL.revokeObjectURL(url)
+        downloadBlob(await buildPdfBlob(rows), `${effFilename}.pdf`)
       }
 
       // The file is written, so the picked rows have served their purpose. In
       // the try (not the finally) on purpose: a throw above must leave the
-      // selection intact for the retry. React batches this with the setState
-      // pair below, so the dialog closes in the same commit — the "Geselecteerde
-      // rijen" radio never visibly disappears from under the user.
+      // selection intact for the retry.
       if (scope === 'selected') onSelectionExported?.()
+      ok = true
+    } catch (err) {
+      console.error(err)
+      setError(t('export.failed'))
     } finally {
-      setBusy(false)
-      setOpen(false)
+      setBusyAction(null)
+      // Only on success. The old unconditional close shut the dialog with no
+      // file and no message when getAllData threw, and now that all three
+      // scopes can hit the network that hole is easier to fall into.
+      if (ok) { setPreview(null); setOpen(false) }
     }
   }
 
@@ -453,7 +559,17 @@ export default function ExportMenu<T>({
       </button>
       )}
 
-      <Modal isOpen={open} onClose={() => !busy && setOpen(false)} title={t('export.title')} maxWidth="max-w-lg">
+      {/* Escape is a document-level CAPTURE listener in useOverlay, and
+          stopPropagation() does not suppress a second listener on the SAME
+          node - so one Escape reaches this dialog and the preview stacked over
+          it. Refusing to close while a preview is up makes Escape close only
+          the topmost overlay. */}
+      <Modal
+        isOpen={open}
+        onClose={() => { if (!busy && !previewUrl) setOpen(false) }}
+        title={t('export.title')}
+        maxWidth="max-w-lg"
+      >
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
           {/* FILTER NOTICE — the last chance to notice the export is partial. */}
           {filterNotice && (
@@ -555,14 +671,14 @@ export default function ExportMenu<T>({
                   name={`${dialogId}-scope`}
                   checked={scope === 'all'}
                   onSelect={() => setScope('all')}
-                  label={t('export.scopeAll', { n: totalCount ?? pageData?.length ?? 0 })}
+                  label={t('export.scopeAll', { n: totalCount ?? scopeCount(pageData) ?? 0 })}
                 />
                 {hasPage && (
                   <RadioOption
                     name={`${dialogId}-scope`}
                     checked={scope === 'page'}
                     onSelect={() => setScope('page')}
-                    label={t('export.scopePage', { n: pageData!.length })}
+                    label={t('export.scopePage', { n: scopeCount(pageData)! })}
                   />
                 )}
                 {hasSelection && (
@@ -570,7 +686,7 @@ export default function ExportMenu<T>({
                     name={`${dialogId}-scope`}
                     checked={scope === 'selected'}
                     onSelect={() => setScope('selected')}
-                    label={t('export.scopeSelected', { n: selectedData!.length })}
+                    label={t('export.scopeSelected', { n: scopeCount(selectedData)! })}
                   />
                 )}
               </div>
@@ -671,6 +787,14 @@ export default function ExportMenu<T>({
           </section>
         </div>
 
+        {/* Sits between the scrollable body and the footer so it is visible
+            however far the column list is scrolled. */}
+        {error && (
+          <div className="px-6 pt-3">
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>
+          </div>
+        )}
+
         {/* FOOTER */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-4 border-t border-slate-200 dark:border-slate-700">
           <button
@@ -681,7 +805,22 @@ export default function ExportMenu<T>({
             <RotateCcw className="w-3.5 h-3.5 shrink-0" />
             {t('export.reset')}
           </button>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {/* Not rendered (rather than disabled) for excel/csv: there is
+                nothing to look at, and the format radio sits three sections up
+                so a disabled button would only invite "why?". */}
+            {format === 'pdf' && (
+              <button
+                type="button"
+                onClick={handlePreview}
+                disabled={busy || orderedSelectedColumns.length === 0}
+                aria-describedby={orderedSelectedColumns.length === 0 ? `${dialogId}-colerr` : undefined}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {busyAction === 'preview' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Eye className="w-4 h-4" />}
+                {t('common.preview')}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setOpen(false)}
@@ -697,10 +836,59 @@ export default function ExportMenu<T>({
               aria-describedby={orderedSelectedColumns.length === 0 ? `${dialogId}-colerr` : undefined}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm bg-green-600 hover:bg-green-700 text-white font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              {busyAction === 'export' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
               {t('export.run')}
             </button>
           </div>
+        </div>
+      </Modal>
+
+      {/* A SIBLING of the dialog, not a child: both are `fixed inset-0 z-50`, so
+          later DOM order paints on top and this backdrop covers the options
+          behind it. The dialog stays open on purpose - preview exists to
+          iterate (look, close, move a column, look again), and the working
+          column order is only persisted on export. */}
+      <Modal
+        isOpen={!!previewUrl}
+        onClose={() => setPreview(null)}
+        title={t('export.previewTitle')}
+        maxWidth="max-w-5xl"
+      >
+        <div className="h-[70vh] bg-slate-100 dark:bg-slate-900 overflow-hidden">
+          {previewUrl && (
+            // Viewer toolbar ON, like DocumentGenerator and PaymentOverviewTab:
+            // #view=Fit shrinks an A4 table to unreadable.
+            <iframe
+              title={t('export.previewTitle')}
+              src={`${previewUrl}#toolbar=1&navpanes=0`}
+              className="w-full h-full border-0"
+            />
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 px-6 py-4 border-t border-slate-200 dark:border-slate-700">
+          <button
+            type="button"
+            onClick={() => setPreview(null)}
+            className="px-4 py-2 text-sm border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+          >
+            {t('common.close')}
+          </button>
+          <button
+            type="button"
+            onClick={handlePrintPreview}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+          >
+            <Printer className="w-4 h-4" />
+            {t('common.print')}
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadPreview}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm bg-green-600 hover:bg-green-700 text-white font-medium rounded-lg transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            {t('common.download')}
+          </button>
         </div>
       </Modal>
     </>

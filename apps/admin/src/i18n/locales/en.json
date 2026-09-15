@@ -288,7 +288,9 @@
     "moveDown": "Move column down",
     "reset": "Reset to defaults",
     "atLeastOneColumn": "Select at least one column.",
-    "run": "Export"
+    "run": "Export",
+    "previewTitle": "Export preview",
+    "failed": "Export failed. Please try again."
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -1020,7 +1022,9 @@
       "openOutbox": "View in Outbox"
     },
     "export": {
-      "filename": "documents"
+      "filename": "documents",
+      "filteredNotice": "Only the documents matching the current filters are exported.",
+      "typeMixNotice": "One row per document: an order with several documents is counted more than once in the totals row. Filter on a single type for a clean total."
     }
   },
   "analytics": {
