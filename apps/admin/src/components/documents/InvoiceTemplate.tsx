@@ -227,7 +227,11 @@ const styles = StyleSheet.create({
   // Box (doos) dual-price columns — used only when the order has a box line.
   colPiecePrice: { width: 54, textAlign: 'right', paddingRight: 6 },
   colBoxPrice: { width: 54, textAlign: 'right', paddingRight: 6 },
-  colQty: { width: 52, textAlign: 'left', paddingLeft: 4 },
+  // Right-aligned like every other numeric column, and like colPieceWeight
+  // beside it: the two factors of a catch-weight line (aantal x stuk) then sit
+  // next to each other instead of at opposite edges of their pair, and stacked
+  // counts line up on their digits.
+  colQty: { width: 52, textAlign: 'right', paddingRight: 6 },
   colExclVat: { width: 66, textAlign: 'right', paddingRight: 6 },
   colInclVat: { width: 66, textAlign: 'right' },
 
@@ -563,8 +567,8 @@ export function InvoicePage({ data }: InvoiceTemplateProps) {
             <Text style={[styles.th, styles.colNum]}>#</Text>
             <Text style={[styles.th, styles.colDesc]}>{T.thDescription}</Text>
             {hasNotes && <Text style={[styles.th, styles.colNote]}>{T.thNote}</Text>}
-            <Text style={[styles.th, styles.colPieceWeight]}>{T.thPieceWeight}</Text>
             <Text style={[styles.th, styles.colQty]}>{T.thQty}</Text>
+            <Text style={[styles.th, styles.colPieceWeight]}>{T.thPieceWeight}</Text>
             {hasBox ? (
               <>
                 <Text style={[styles.th, styles.colPiecePrice]}>{T.thPiecePrice}</Text>
@@ -600,13 +604,13 @@ export function InvoicePage({ data }: InvoiceTemplateProps) {
                 <Text style={[styles.tdBold, styles.colNum]}>{idx + 1}</Text>
                 <Text style={[styles.td, styles.colDesc]}>{item.description}</Text>
                 {hasNotes && <Text style={[styles.td, styles.colNote]}>{item.note || ''}</Text>}
-                <Text style={[styles.td, styles.colPieceWeight]}>{pieceWeight ?? '—'}</Text>
                 <Text style={[styles.td, styles.colQty]}>
                   {/* Catch weight: the piece count alone. On an ordinary line
                       the quantity keeps its unit, which is what makes the row
                       state its unit exactly once — see withCatchWeightUnit. */}
                   {pieceCount ?? `${item.quantity} ${item.unit.toLowerCase()}`}
                 </Text>
+                <Text style={[styles.td, styles.colPieceWeight]}>{pieceWeight ?? '—'}</Text>
                 {hasBox ? (
                   <>
                     <Text style={[styles.td, styles.colPiecePrice]}>

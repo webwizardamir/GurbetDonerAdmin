@@ -710,7 +710,7 @@ The customer models a line as **three factors**, not two, and asked for his docu
 `stuk (kg) × aantal × prijs per kg` (his `voorbeeld (3).xlsx`, gitignored at the repo root). The five
 customer documents print exactly that:
 
-`# | Omschrijving | [Notitie] | Stuk (kg) | Aantal | Eenheidprijs [| Doosprijs] | Excl. BTW | Incl. BTW`
+`# | Omschrijving | [Notitie] | Aantal | Stuk (kg) | Eenheidprijs [| Doosprijs] | Excl. BTW | Incl. BTW`
 
 - 🚨 **On a catch-weight line `Aantal` is the PIECE COUNT (35), not the kilos.** The kilos are absent
   from the row by design: they are the product of the three printed factors, and a fourth number
@@ -723,7 +723,9 @@ customer documents print exactly that:
 - The three cell rules live in **`utils/catchWeight.ts`** (`formatPieceWeight`,
   `formatPieceCountCell`, `withCatchWeightUnit`) so the five templates cannot drift. `Stuk (kg)` is
   **permanently mounted**, an em-dash on every ordinary line, so a mixed order does not shuffle its
-  columns. `formatPieceBreakdown` (the old "35 x 7 kg" sub-line) survives for the **route PDF**, the
+  columns. **`Aantal` comes FIRST**, because the customer reads the line as `aantal × stuk × prijs`;
+  both cells are **right-aligned** (`colQty` used to be left/centre) so the two factors sit next to
+  each other rather than at opposite edges of their pair, and stacked counts line up on their digits. `formatPieceBreakdown` (the old "35 x 7 kg" sub-line) survives for the **route PDF**, the
   **portal** and `OrderItemsList`, which are not laid out in columns.
 - **The per-line BTW column was dropped** to match his sheet and to buy the width. This stays
   compliant: the totals block already breaks VAT out per rate, which is what the law asks for. Putting

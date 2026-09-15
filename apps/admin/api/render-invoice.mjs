@@ -691,7 +691,11 @@ var styles = StyleSheet.create({
   // Box (doos) dual-price columns — used only when the order has a box line.
   colPiecePrice: { width: 54, textAlign: "right", paddingRight: 6 },
   colBoxPrice: { width: 54, textAlign: "right", paddingRight: 6 },
-  colQty: { width: 52, textAlign: "left", paddingLeft: 4 },
+  // Right-aligned like every other numeric column, and like colPieceWeight
+  // beside it: the two factors of a catch-weight line (aantal x stuk) then sit
+  // next to each other instead of at opposite edges of their pair, and stacked
+  // counts line up on their digits.
+  colQty: { width: 52, textAlign: "right", paddingRight: 6 },
   colExclVat: { width: 66, textAlign: "right", paddingRight: 6 },
   colInclVat: { width: 66, textAlign: "right" },
   // ===========================================
@@ -971,8 +975,8 @@ function InvoicePage({ data }) {
         /* @__PURE__ */ jsx(Text, { style: [styles.th, styles.colNum], children: "#" }),
         /* @__PURE__ */ jsx(Text, { style: [styles.th, styles.colDesc], children: T.thDescription }),
         hasNotes && /* @__PURE__ */ jsx(Text, { style: [styles.th, styles.colNote], children: T.thNote }),
-        /* @__PURE__ */ jsx(Text, { style: [styles.th, styles.colPieceWeight], children: T.thPieceWeight }),
         /* @__PURE__ */ jsx(Text, { style: [styles.th, styles.colQty], children: T.thQty }),
+        /* @__PURE__ */ jsx(Text, { style: [styles.th, styles.colPieceWeight], children: T.thPieceWeight }),
         hasBox ? /* @__PURE__ */ jsxs(Fragment, { children: [
           /* @__PURE__ */ jsx(Text, { style: [styles.th, styles.colPiecePrice], children: T.thPiecePrice }),
           /* @__PURE__ */ jsx(Text, { style: [styles.th, styles.colBoxPrice], children: T.thBoxPrice })
@@ -999,8 +1003,8 @@ function InvoicePage({ data }) {
               /* @__PURE__ */ jsx(Text, { style: [styles.tdBold, styles.colNum], children: idx + 1 }),
               /* @__PURE__ */ jsx(Text, { style: [styles.td, styles.colDesc], children: item.description }),
               hasNotes && /* @__PURE__ */ jsx(Text, { style: [styles.td, styles.colNote], children: item.note || "" }),
-              /* @__PURE__ */ jsx(Text, { style: [styles.td, styles.colPieceWeight], children: pieceWeight ?? "\u2014" }),
               /* @__PURE__ */ jsx(Text, { style: [styles.td, styles.colQty], children: pieceCount ?? `${item.quantity} ${item.unit.toLowerCase()}` }),
+              /* @__PURE__ */ jsx(Text, { style: [styles.td, styles.colPieceWeight], children: pieceWeight ?? "\u2014" }),
               hasBox ? /* @__PURE__ */ jsxs(Fragment, { children: [
                 /* @__PURE__ */ jsx(Text, { style: [styles.td, styles.colPiecePrice], children: isBoxLine ? item.piecePrice != null ? formatPrice(item.piecePrice) : "\u2014" : withCatchWeightUnit(formatPrice(item.unitPrice), item) }),
                 /* @__PURE__ */ jsx(Text, { style: [styles.td, styles.colBoxPrice], children: isBoxLine ? formatPrice(item.unitPrice) : "\u2014" })
@@ -1311,7 +1315,11 @@ var styles2 = StyleSheet2.create({
   colUnitPrice: { width: 70, textAlign: "right", paddingRight: 6 },
   colPiecePrice: { width: 54, textAlign: "right", paddingRight: 6 },
   colBoxPrice: { width: 54, textAlign: "right", paddingRight: 6 },
-  colQty: { width: 55, textAlign: "left", paddingLeft: 4 },
+  // Right-aligned like every other numeric column, and like colPieceWeight
+  // beside it: the two factors of a catch-weight line (aantal x stuk) then sit
+  // next to each other instead of at opposite edges of their pair, and stacked
+  // counts line up on their digits.
+  colQty: { width: 55, textAlign: "right", paddingRight: 6 },
   colExclVat: { width: 70, textAlign: "right", paddingRight: 6 },
   colInclVat: { width: 70, textAlign: "right" },
   totalsSection: {
@@ -1491,8 +1499,8 @@ function ProformaTemplate({ data }) {
       /* @__PURE__ */ jsxs2(View2, { style: styles2.tableHeader, children: [
         /* @__PURE__ */ jsx2(Text2, { style: [styles2.th, styles2.colNum], children: "#" }),
         /* @__PURE__ */ jsx2(Text2, { style: [styles2.th, styles2.colDesc], children: T.thDescription }),
-        /* @__PURE__ */ jsx2(Text2, { style: [styles2.th, styles2.colPieceWeight], children: T.thPieceWeight }),
         /* @__PURE__ */ jsx2(Text2, { style: [styles2.th, styles2.colQty], children: T.thQty }),
+        /* @__PURE__ */ jsx2(Text2, { style: [styles2.th, styles2.colPieceWeight], children: T.thPieceWeight }),
         hasBox ? /* @__PURE__ */ jsxs2(Fragment2, { children: [
           /* @__PURE__ */ jsx2(Text2, { style: [styles2.th, styles2.colPiecePrice], children: T.thPiecePrice }),
           /* @__PURE__ */ jsx2(Text2, { style: [styles2.th, styles2.colBoxPrice], children: T.thBoxPrice })
@@ -1516,8 +1524,8 @@ function ProformaTemplate({ data }) {
             children: [
               /* @__PURE__ */ jsx2(Text2, { style: [styles2.tdBold, styles2.colNum], children: idx + 1 }),
               /* @__PURE__ */ jsx2(Text2, { style: [styles2.td, styles2.colDesc], children: item.description }),
-              /* @__PURE__ */ jsx2(Text2, { style: [styles2.td, styles2.colPieceWeight], children: formatPieceWeight(item) ?? "\u2014" }),
               /* @__PURE__ */ jsx2(Text2, { style: [styles2.td, styles2.colQty], children: formatPieceCountCell(item) ?? `${item.quantity} ${item.unit.toLowerCase()}` }),
+              /* @__PURE__ */ jsx2(Text2, { style: [styles2.td, styles2.colPieceWeight], children: formatPieceWeight(item) ?? "\u2014" }),
               hasBox ? /* @__PURE__ */ jsxs2(Fragment2, { children: [
                 /* @__PURE__ */ jsx2(Text2, { style: [styles2.td, styles2.colPiecePrice], children: isBoxLine ? item.piecePrice != null ? formatPrice(item.piecePrice) : "\u2014" : withCatchWeightUnit(formatPrice(item.unitPrice), item) }),
                 /* @__PURE__ */ jsx2(Text2, { style: [styles2.td, styles2.colBoxPrice], children: isBoxLine ? formatPrice(item.unitPrice) : "\u2014" })
@@ -1808,7 +1816,11 @@ var styles3 = StyleSheet3.create({
   // Catch weight: the weight of one piece. Permanently mounted (an em-dash on
   // every ordinary line) so a mixed order does not shuffle its columns.
   colPieceWeight: { width: 44, textAlign: "right", paddingRight: 6 },
-  colQty: { width: 70, textAlign: "center" },
+  // Right-aligned like every other numeric column, and like colPieceWeight
+  // beside it: the two factors of a catch-weight line (aantal x stuk) then sit
+  // next to each other instead of at opposite edges of their pair, and stacked
+  // counts line up on their digits.
+  colQty: { width: 70, textAlign: "right", paddingRight: 6 },
   colUnitPrice: { width: 70, textAlign: "right" },
   colBoxPrice: { width: 54, textAlign: "right", paddingRight: 6 },
   colTotal: { width: 70, textAlign: "right" },
@@ -2028,8 +2040,8 @@ function OrderConfirmationTemplate({ data }) {
       /* @__PURE__ */ jsxs3(View3, { style: styles3.tableHeader, children: [
         /* @__PURE__ */ jsx3(Text3, { style: [styles3.th, styles3.colIdx], children: "#" }),
         /* @__PURE__ */ jsx3(Text3, { style: [styles3.th, styles3.colDesc], children: T.thProduct }),
-        /* @__PURE__ */ jsx3(Text3, { style: [styles3.th, styles3.colPieceWeight], children: T.thPieceWeight }),
         /* @__PURE__ */ jsx3(Text3, { style: [styles3.th, styles3.colQty], children: T.thQty }),
+        /* @__PURE__ */ jsx3(Text3, { style: [styles3.th, styles3.colPieceWeight], children: T.thPieceWeight }),
         /* @__PURE__ */ jsx3(Text3, { style: [styles3.th, styles3.colUnitPrice], children: T.thPiecePrice }),
         hasBox && /* @__PURE__ */ jsx3(Text3, { style: [styles3.th, styles3.colBoxPrice], children: T.thBoxPrice }),
         /* @__PURE__ */ jsx3(Text3, { style: [styles3.th, styles3.colTotal], children: T.thTotal })
@@ -2047,8 +2059,8 @@ function OrderConfirmationTemplate({ data }) {
             children: [
               /* @__PURE__ */ jsx3(Text3, { style: [styles3.td, styles3.colIdx], children: item.index }),
               /* @__PURE__ */ jsx3(Text3, { style: [styles3.td, styles3.colDesc], children: item.description }),
-              /* @__PURE__ */ jsx3(Text3, { style: [styles3.td, styles3.colPieceWeight], children: formatPieceWeight(item) ?? "\u2014" }),
               /* @__PURE__ */ jsx3(Text3, { style: [styles3.tdBold, styles3.colQty], children: formatPieceCountCell(item) ?? `${item.quantity} ${item.unit.toLowerCase()}` }),
+              /* @__PURE__ */ jsx3(Text3, { style: [styles3.td, styles3.colPieceWeight], children: formatPieceWeight(item) ?? "\u2014" }),
               /* @__PURE__ */ jsx3(Text3, { style: [styles3.td, styles3.colUnitPrice], children: isBoxLine ? item.piecePrice != null ? formatPrice(item.piecePrice) : "\u2014" : withCatchWeightUnit(formatPrice(item.unitPrice), item) }),
               hasBox && /* @__PURE__ */ jsx3(Text3, { style: [styles3.td, styles3.colBoxPrice], children: isBoxLine ? formatPrice(item.unitPrice) : "\u2014" }),
               /* @__PURE__ */ jsx3(Text3, { style: [styles3.tdBold, styles3.colTotal], children: formatPrice(item.total) })
@@ -2761,7 +2773,11 @@ var styles5 = StyleSheet5.create({
   colUnitPrice: { width: 70, textAlign: "right", paddingRight: 6 },
   colPiecePrice: { width: 54, textAlign: "right", paddingRight: 6 },
   colBoxPrice: { width: 54, textAlign: "right", paddingRight: 6 },
-  colQty: { width: 55, textAlign: "left", paddingLeft: 4 },
+  // Right-aligned like every other numeric column, and like colPieceWeight
+  // beside it: the two factors of a catch-weight line (aantal x stuk) then sit
+  // next to each other instead of at opposite edges of their pair, and stacked
+  // counts line up on their digits.
+  colQty: { width: 55, textAlign: "right", paddingRight: 6 },
   colExclVat: { width: 70, textAlign: "right", paddingRight: 6 },
   colCredit: { width: 70, textAlign: "right" },
   // Bottom section
@@ -2967,8 +2983,8 @@ function CreditNoteTemplate({ data }) {
       /* @__PURE__ */ jsxs5(View5, { style: styles5.tableHeader, children: [
         /* @__PURE__ */ jsx5(Text5, { style: [styles5.th, styles5.colNum], children: "#" }),
         /* @__PURE__ */ jsx5(Text5, { style: [styles5.th, styles5.colDesc], children: T.thDescription }),
-        /* @__PURE__ */ jsx5(Text5, { style: [styles5.th, styles5.colPieceWeight], children: T.thPieceWeight }),
         /* @__PURE__ */ jsx5(Text5, { style: [styles5.th, styles5.colQty], children: T.thQty }),
+        /* @__PURE__ */ jsx5(Text5, { style: [styles5.th, styles5.colPieceWeight], children: T.thPieceWeight }),
         hasBox ? /* @__PURE__ */ jsxs5(Fragment3, { children: [
           /* @__PURE__ */ jsx5(Text5, { style: [styles5.th, styles5.colPiecePrice], children: T.thPiecePrice }),
           /* @__PURE__ */ jsx5(Text5, { style: [styles5.th, styles5.colBoxPrice], children: T.thBoxPrice })
@@ -2992,8 +3008,8 @@ function CreditNoteTemplate({ data }) {
             children: [
               /* @__PURE__ */ jsx5(Text5, { style: [styles5.tdBold, styles5.colNum], children: idx + 1 }),
               /* @__PURE__ */ jsx5(Text5, { style: [styles5.td, styles5.colDesc], children: item.description }),
-              /* @__PURE__ */ jsx5(Text5, { style: [styles5.td, styles5.colPieceWeight], children: formatPieceWeight(item) ?? "\u2014" }),
               /* @__PURE__ */ jsx5(Text5, { style: [styles5.td, styles5.colQty], children: formatPieceCountCell(item) ?? `${item.quantity} ${item.unit.toLowerCase()}` }),
+              /* @__PURE__ */ jsx5(Text5, { style: [styles5.td, styles5.colPieceWeight], children: formatPieceWeight(item) ?? "\u2014" }),
               hasBox ? /* @__PURE__ */ jsxs5(Fragment3, { children: [
                 /* @__PURE__ */ jsx5(Text5, { style: [styles5.td, styles5.colPiecePrice], children: isBoxLine ? item.piecePrice != null ? formatPrice(item.piecePrice) : "\u2014" : withCatchWeightUnit(formatPrice(item.unitPrice), item) }),
                 /* @__PURE__ */ jsx5(Text5, { style: [styles5.td, styles5.colBoxPrice], children: isBoxLine ? formatPrice(item.unitPrice) : "\u2014" })
@@ -3225,7 +3241,11 @@ var styles6 = StyleSheet6.create({
   // Catch weight: the weight of one piece, permanently mounted so a mixed
   // order does not shuffle its columns.
   colPieceWeight: { width: 44, textAlign: "right", paddingRight: 6 },
-  colQty: { width: 70, textAlign: "center" },
+  // Right-aligned like every other numeric column, and like colPieceWeight
+  // beside it: the two factors of a catch-weight line (aantal x stuk) then sit
+  // next to each other instead of at opposite edges of their pair, and stacked
+  // counts line up on their digits.
+  colQty: { width: 70, textAlign: "right", paddingRight: 6 },
   colCheck: { width: 40, textAlign: "center" },
   checkbox: {
     width: 11,
@@ -3452,8 +3472,8 @@ function PackingSlipTemplate({ data }) {
       /* @__PURE__ */ jsxs6(View6, { style: styles6.tableHeader, children: [
         /* @__PURE__ */ jsx6(Text6, { style: [styles6.th, styles6.colIdx], children: "#" }),
         /* @__PURE__ */ jsx6(Text6, { style: [styles6.th, styles6.colDesc], children: T.thDescription }),
-        /* @__PURE__ */ jsx6(Text6, { style: [styles6.th, styles6.colPieceWeight], children: T.thPieceWeight }),
         /* @__PURE__ */ jsx6(Text6, { style: [styles6.th, styles6.colQty], children: T.thQty }),
+        /* @__PURE__ */ jsx6(Text6, { style: [styles6.th, styles6.colPieceWeight], children: T.thPieceWeight }),
         /* @__PURE__ */ jsx6(Text6, { style: [styles6.th, styles6.colCheck], children: T.thCheck })
       ] }),
       data.items.map((item, idx) => /* @__PURE__ */ jsxs6(
@@ -3467,8 +3487,8 @@ function PackingSlipTemplate({ data }) {
           children: [
             /* @__PURE__ */ jsx6(Text6, { style: [styles6.td, styles6.colIdx], children: item.index }),
             /* @__PURE__ */ jsx6(Text6, { style: [styles6.td, styles6.colDesc], children: item.description }),
-            /* @__PURE__ */ jsx6(Text6, { style: [styles6.td, styles6.colPieceWeight], children: formatPieceWeight(item) ?? "\u2014" }),
             /* @__PURE__ */ jsx6(Text6, { style: [styles6.tdBold, styles6.colQty], children: formatPieceCountCell(item) ?? `${item.quantity} ${item.unit.toLowerCase()}` }),
+            /* @__PURE__ */ jsx6(Text6, { style: [styles6.td, styles6.colPieceWeight], children: formatPieceWeight(item) ?? "\u2014" }),
             /* @__PURE__ */ jsx6(View6, { style: styles6.colCheck, children: /* @__PURE__ */ jsx6(View6, { style: styles6.checkbox }) })
           ]
         },

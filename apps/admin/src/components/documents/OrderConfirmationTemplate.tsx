@@ -229,7 +229,11 @@ const styles = StyleSheet.create({
   // Catch weight: the weight of one piece. Permanently mounted (an em-dash on
   // every ordinary line) so a mixed order does not shuffle its columns.
   colPieceWeight: { width: 44, textAlign: 'right', paddingRight: 6 },
-  colQty: { width: 70, textAlign: 'center' },
+  // Right-aligned like every other numeric column, and like colPieceWeight
+  // beside it: the two factors of a catch-weight line (aantal x stuk) then sit
+  // next to each other instead of at opposite edges of their pair, and stacked
+  // counts line up on their digits.
+  colQty: { width: 70, textAlign: 'right', paddingRight: 6 },
   colUnitPrice: { width: 70, textAlign: 'right' },
   colBoxPrice: { width: 54, textAlign: 'right', paddingRight: 6 },
   colTotal: { width: 70, textAlign: 'right' },
@@ -493,8 +497,8 @@ export function OrderConfirmationTemplate({ data }: OrderConfirmationTemplatePro
           <View style={styles.tableHeader}>
             <Text style={[styles.th, styles.colIdx]}>#</Text>
             <Text style={[styles.th, styles.colDesc]}>{T.thProduct}</Text>
-            <Text style={[styles.th, styles.colPieceWeight]}>{T.thPieceWeight}</Text>
             <Text style={[styles.th, styles.colQty]}>{T.thQty}</Text>
+            <Text style={[styles.th, styles.colPieceWeight]}>{T.thPieceWeight}</Text>
             <Text style={[styles.th, styles.colUnitPrice]}>{T.thPiecePrice}</Text>
             {hasBox && (
               <Text style={[styles.th, styles.colBoxPrice]}>{T.thBoxPrice}</Text>
@@ -514,12 +518,12 @@ export function OrderConfirmationTemplate({ data }: OrderConfirmationTemplatePro
               >
                 <Text style={[styles.td, styles.colIdx]}>{item.index}</Text>
                 <Text style={[styles.td, styles.colDesc]}>{item.description}</Text>
-                <Text style={[styles.td, styles.colPieceWeight]}>{formatPieceWeight(item) ?? '—'}</Text>
                 <Text style={[styles.tdBold, styles.colQty]}>
                   {/* Catch weight: the piece count alone, the price cell then
                       carrying the "/ kg" — so the row states its unit once. */}
                   {formatPieceCountCell(item) ?? `${item.quantity} ${item.unit.toLowerCase()}`}
                 </Text>
+                <Text style={[styles.td, styles.colPieceWeight]}>{formatPieceWeight(item) ?? '—'}</Text>
                 <Text style={[styles.td, styles.colUnitPrice]}>
                   {isBoxLine
                     ? (item.piecePrice != null ? formatPrice(item.piecePrice) : '—')

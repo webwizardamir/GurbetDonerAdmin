@@ -160,7 +160,11 @@ const styles = StyleSheet.create({
   // Catch weight: the weight of one piece, permanently mounted so a mixed
   // order does not shuffle its columns.
   colPieceWeight: { width: 44, textAlign: 'right', paddingRight: 6 },
-  colQty: { width: 70, textAlign: 'center' },
+  // Right-aligned like every other numeric column, and like colPieceWeight
+  // beside it: the two factors of a catch-weight line (aantal x stuk) then sit
+  // next to each other instead of at opposite edges of their pair, and stacked
+  // counts line up on their digits.
+  colQty: { width: 70, textAlign: 'right', paddingRight: 6 },
   colCheck: { width: 40, textAlign: 'center' },
   checkbox: {
     width: 11,
@@ -427,8 +431,8 @@ export function PackingSlipTemplate({ data }: PackingSlipTemplateProps) {
           <View style={styles.tableHeader}>
             <Text style={[styles.th, styles.colIdx]}>#</Text>
             <Text style={[styles.th, styles.colDesc]}>{T.thDescription}</Text>
-            <Text style={[styles.th, styles.colPieceWeight]}>{T.thPieceWeight}</Text>
             <Text style={[styles.th, styles.colQty]}>{T.thQty}</Text>
+            <Text style={[styles.th, styles.colPieceWeight]}>{T.thPieceWeight}</Text>
             <Text style={[styles.th, styles.colCheck]}>{T.thCheck}</Text>
           </View>
           {data.items.map((item, idx) => (
@@ -442,13 +446,13 @@ export function PackingSlipTemplate({ data }: PackingSlipTemplateProps) {
             >
               <Text style={[styles.td, styles.colIdx]}>{item.index}</Text>
               <Text style={[styles.td, styles.colDesc]}>{item.description}</Text>
-              <Text style={[styles.td, styles.colPieceWeight]}>{formatPieceWeight(item) ?? '—'}</Text>
               {/* Catch weight: pieces, which is what the person loading the van
                   actually counts. The kilos are not lost, they are the "Totaal
                   per eenheid" footer below and the figure the invoice prices. */}
               <Text style={[styles.tdBold, styles.colQty]}>
                 {formatPieceCountCell(item) ?? `${item.quantity} ${item.unit.toLowerCase()}`}
               </Text>
+              <Text style={[styles.td, styles.colPieceWeight]}>{formatPieceWeight(item) ?? '—'}</Text>
               <View style={styles.colCheck}>
                 <View style={styles.checkbox} />
               </View>

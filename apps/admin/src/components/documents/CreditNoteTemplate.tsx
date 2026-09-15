@@ -207,7 +207,11 @@ const styles = StyleSheet.create({
   colUnitPrice: { width: 70, textAlign: 'right', paddingRight: 6 },
   colPiecePrice: { width: 54, textAlign: 'right', paddingRight: 6 },
   colBoxPrice: { width: 54, textAlign: 'right', paddingRight: 6 },
-  colQty: { width: 55, textAlign: 'left', paddingLeft: 4 },
+  // Right-aligned like every other numeric column, and like colPieceWeight
+  // beside it: the two factors of a catch-weight line (aantal x stuk) then sit
+  // next to each other instead of at opposite edges of their pair, and stacked
+  // counts line up on their digits.
+  colQty: { width: 55, textAlign: 'right', paddingRight: 6 },
   colExclVat: { width: 70, textAlign: 'right', paddingRight: 6 },
   colCredit: { width: 70, textAlign: 'right' },
 
@@ -461,8 +465,8 @@ export function CreditNoteTemplate({ data }: CreditNoteTemplateProps) {
           <View style={styles.tableHeader}>
             <Text style={[styles.th, styles.colNum]}>#</Text>
             <Text style={[styles.th, styles.colDesc]}>{T.thDescription}</Text>
-            <Text style={[styles.th, styles.colPieceWeight]}>{T.thPieceWeight}</Text>
             <Text style={[styles.th, styles.colQty]}>{T.thQty}</Text>
+            <Text style={[styles.th, styles.colPieceWeight]}>{T.thPieceWeight}</Text>
             {hasBox ? (
               <>
                 <Text style={[styles.th, styles.colPiecePrice]}>{T.thPiecePrice}</Text>
@@ -499,10 +503,10 @@ export function CreditNoteTemplate({ data }: CreditNoteTemplateProps) {
                     a whole spit. They fill in only on the full-order fallback (a
                     plain cancellation), where the credit note does mirror the
                     invoice line for line. */}
-                <Text style={[styles.td, styles.colPieceWeight]}>{formatPieceWeight(item) ?? '—'}</Text>
                 <Text style={[styles.td, styles.colQty]}>
                   {formatPieceCountCell(item) ?? `${item.quantity} ${item.unit.toLowerCase()}`}
                 </Text>
+                <Text style={[styles.td, styles.colPieceWeight]}>{formatPieceWeight(item) ?? '—'}</Text>
                 {hasBox ? (
                   <>
                     <Text style={[styles.td, styles.colPiecePrice]}>
