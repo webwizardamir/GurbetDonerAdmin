@@ -939,6 +939,7 @@
     "noDocumentsMatch": "Geen documenten gevonden",
     "generateFromOrder": "Om nieuwe documenten te genereren, ga naar Bestellingen, open een bestelling en klik op de documentknoppen.",
     "allTypes": "Alle types",
+    "allVisibility": "Alle documenten",
     "types": {
       "invoice": "Factuur",
       "proforma": "Proforma",

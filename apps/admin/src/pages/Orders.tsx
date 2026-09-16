@@ -42,7 +42,7 @@ import { ymdInAms } from '../utils/dateRange'
 import ListToolbar, { type ToolbarAction } from '../components/ui/ListToolbar'
 import type { FilterDef } from '../components/ui/filterTypes'
 import { CUSTOMER_TYPES, CUSTOMER_TYPE_LABELS } from '../constants/customerType'
-import { canonicalStatus } from '../constants/orderStatus'
+import { canonicalStatus, STATUS_FILTER_ORDER } from '../constants/orderStatus'
 import { orderExportColumns, withoutOwnerOnlyColumns } from '../utils/export'
 import ExportMenu from '../components/ui/ExportMenu'
 import SelectionBar from '../components/ui/SelectionBar'
@@ -51,16 +51,12 @@ import { formatPrice, formatDateShort, formatDateTime, formatDayMonth, formatTim
 import { computeOrderProfit } from '../utils/orderProfit'
 import { useAuth } from '../context/AuthContext'
 
-// Canonical display order for the status filter dropdown. This is only an ordering hint —
-// the dropdown shows a status ONLY when it actually has orders (count > 0), so unused enum
-// values (e.g. pending_payment, on_hold) never clutter the list. Any status with orders that
-// isn't listed here is appended after these, and the currently-selected status stays visible
-// even at count 0 so the select never goes blank.
-// NOTE: `pending` is deliberately absent. It is a legacy stored value that renders the
-// same label as `pending_payment`, so listing both put two identical "Wacht op betaling"
-// entries in the filter. getOrderStatusCounts folds the two counts together and
-// expandStatusFilter re-expands the selection, so the single entry covers both.
-const STATUS_FILTER_ORDER = ['draft', 'pending_payment', 'on_hold', 'completed', 'cancelled', 'refunded']
+// STATUS_FILTER_ORDER is only an ordering hint (see constants/orderStatus.ts).
+// This page additionally shows a status ONLY when it actually has orders
+// (count > 0), so unused enum values never clutter the list; any status with
+// orders that isn't listed there is appended after these, and the currently
+// selected status stays visible even at count 0 so the select never goes blank.
+// getOrderStatusCounts folds the legacy `pending` count into `pending_payment`.
 
 export default function Orders() {
   const { t } = useTranslation()

@@ -8,6 +8,7 @@ import { resolveShippingAddress, type AddressParts } from '../utils/address'
 import { EN_LABELS, DOC_TITLES_EN, type DocLang } from './documentLabels'
 import { sanitizeOrTerm } from '../utils/pgSearch'
 import { ymdInAms } from '../utils/dateRange'
+import { expandStatusFilter } from '../constants/orderStatus'
 
 // =====================================================
 // Document Settings
@@ -82,6 +83,12 @@ export async function fetchDocuments(orderId?: string): Promise<Document[]> {
 export interface DocumentListRow extends Document {
   customer_name: string | null
   order_number: string | null
+  // From the joined order (migration 00119). Nullable because the view is the
+  // contract, not the join: a column added later reaches an older cached row as
+  // undefined, and payment_method is genuinely NULL on anything not completed.
+  order_status: string | null
+  payment_method: string | null
+  hidden_from_managers: boolean | null
 }
 
 export type DocumentSortField = 'generated_at' | 'customer_name' | 'document_number' | 'document_type'
@@ -93,6 +100,16 @@ export interface DocumentListFilters {
   /** inclusive date bounds, 'YYYY-MM-DD' on generated_at */
   dateStart?: string
   dateEnd?: string
+  /** Status of the ORDER behind the document, not of the document (00119). */
+  status?: string[]
+  paymentMethod?: string[]
+  /**
+   * Owner-only "Verborgen" filter, mirroring OrderFilters.hidden. Shop managers
+   * never need it: RLS already removes hidden orders' documents from their
+   * result set, so for them every value behaves like 'none'.
+   *   undefined | 'all' -> no filter    'only' -> hidden only    'none' -> visible only
+   */
+  hidden?: 'all' | 'only' | 'none'
 }
 
 // Loosely typed: PostgREST's builder type changes with each chained call, so a
@@ -106,6 +123,15 @@ function applyDocumentFilters(q: any, f: DocumentListFilters, includeType: boole
   if (f.customer) query = query.eq('customer_name', f.customer)
   if (f.dateStart) query = query.gte('generated_at', f.dateStart)
   if (f.dateEnd) query = query.lte('generated_at', `${f.dateEnd}T23:59:59.999Z`)
+  // 🚨 expandStatusFilter, never the raw selection: `pending` is still a
+  // writable enum label that 00111 only backfilled, so filtering on the
+  // canonical `pending_payment` alone would drop any surviving legacy row's
+  // invoices. Same rule as fetchOrders/fetchOrderCount.
+  const statuses = expandStatusFilter(f.status ?? [])
+  if (statuses.length) query = query.in('order_status', statuses)
+  if (f.paymentMethod?.length) query = query.in('payment_method', f.paymentMethod)
+  if (f.hidden === 'only') query = query.eq('hidden_from_managers', true)
+  if (f.hidden === 'none') query = query.eq('hidden_from_managers', false)
   const term = sanitizeOrTerm(f.search ?? '')
   if (term) {
     query = query.or(`document_number.ilike.%${term}%,customer_name.ilike.%${term}%,order_number.ilike.%${term}%`)
@@ -133,9 +159,12 @@ export async function fetchDocumentsPaged(opts: DocumentListFilters & {
 }
 
 /**
- * Type breakdown for the stat cards. Respects the search / customer / date
- * filters but NOT the type filter, so the cards always show the full breakdown
- * of the current result set. Three cheap head-count queries in parallel.
+ * Type breakdown for the stat cards. Respects every filter EXCEPT the type one,
+ * so the cards always show the full breakdown of the current result set. The
+ * exclusion is only about type: the toolbar prints the paged query's own total
+ * right above these cards, so a card ignoring the status or payment filter
+ * would sit directly above a number contradicting it.
+ * Three cheap head-count queries in parallel.
  */
 export async function fetchDocumentStats(f: DocumentListFilters): Promise<{ total: number; invoices: number; creditNotes: number }> {
   const headCount = async (extra?: { type: DocumentType }) => {

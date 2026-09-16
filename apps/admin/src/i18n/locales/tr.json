@@ -939,6 +939,7 @@
     "noDocumentsMatch": "Filtrelerinize uygun belge yok",
     "generateFromOrder": "Yeni belge oluşturmak için Siparişler'e gidin, bir sipariş açın ve belge düğmelerine tıklayın.",
     "allTypes": "Tüm Türler",
+    "allVisibility": "Tüm belgeler",
     "types": {
       "invoice": "Fatura",
       "proforma": "Proforma",

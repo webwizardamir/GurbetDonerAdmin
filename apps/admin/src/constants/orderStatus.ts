@@ -150,3 +150,21 @@ export function expandStatusFilter<T extends string>(statuses: T[]): T[] {
   for (const s of statuses) for (const v of STATUS_EQUIVALENTS[s] ?? [s]) out.add(v)
   return Array.from(out) as T[]
 }
+
+/**
+ * Canonical display order for a status filter dropdown. Shared by the Orders
+ * page and the Invoices register so the two can never offer different statuses
+ * — a hand-written second copy is how a value quietly goes missing from one of
+ * them (and then renders grey under its raw English enum name elsewhere).
+ *
+ * It is an ORDERING hint, not the option list: a page may drop entries it has
+ * no rows for, or append a status it found that isn't listed here.
+ *
+ * NOTE: `pending` is deliberately absent. It is a legacy stored value that
+ * renders the same label as `pending_payment`, so listing both put two
+ * identical "Wacht op betaling" entries in the filter. expandStatusFilter
+ * re-expands the selection, so the single entry covers both.
+ */
+export const STATUS_FILTER_ORDER: string[] = [
+  'draft', 'pending_payment', 'on_hold', 'completed', 'cancelled', 'refunded',
+]

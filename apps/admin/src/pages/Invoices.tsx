@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Building2,
   Send,
+  EyeOff,
 } from 'lucide-react'
 import {
   fetchDocumentsPaged,
@@ -19,6 +20,7 @@ import {
   rebuildDocumentData,
   type InvoiceData,
   type DocumentListRow,
+  type DocumentListFilters,
   type DocumentExportRow,
 } from '../services/documents'
 import { supabase } from '../services/supabase'
@@ -42,6 +44,7 @@ import ExportMenu from '../components/ui/ExportMenu'
 import ListToolbar, { type ToolbarAction } from '../components/ui/ListToolbar'
 import type { FilterDef } from '../components/ui/filterTypes'
 import { ymdInAms, mondayOf, firstOfMonth } from '../utils/dateRange'
+import { canonicalStatus, STATUS_FILTER_ORDER } from '../constants/orderStatus'
 
 // ─── Helpers ──────────────────────────────────────────
 
@@ -49,7 +52,7 @@ type SortField = 'generated_at' | 'customer_name' | 'document_number' | 'documen
 type SortDir = 'asc' | 'desc'
 type DatePreset = 'all' | 'today' | 'thisWeek' | 'thisMonth' | 'thisYear' | 'custom'
 
-function getSnapshotData(doc: Document) {
+function getSnapshotData(doc: DocumentListRow) {
   const snap = doc.snapshot as Record<string, unknown> | undefined
   const customer = snap?.customer as Record<string, unknown> | undefined
   const order = snap?.order as Record<string, unknown> | undefined
@@ -57,6 +60,17 @@ function getSnapshotData(doc: Document) {
     customerName: (customer?.companyName as string) || '',
     orderNumber: (order?.orderNumber as string) || '',
     orderId: doc.order_id || '',
+    // The order's LIVE status (00119), not the snapshot's — the snapshot is
+    // frozen at generation and an order's status is exactly the thing that
+    // moves afterwards.
+    //
+    // canonicalStatus is not cosmetic here even though STATUS_STYLES.pending
+    // renders identically: it keeps the value in the set the status filter
+    // offers. Make the badge a filter trigger the way TypeBadge is, and a raw
+    // `pending` would push a value the multiselect has no option for, leaving a
+    // chip that Reset cannot clear. '' falls through to an em-dash cell below,
+    // never to StatusBadge (which would print the literal "Unknown").
+    orderStatus: canonicalStatus(doc.order_status ?? ''),
   }
 }
 
@@ -125,8 +139,13 @@ export default function Invoices() {
   const { canDelete, isOwner } = usePermission('documents')
   // View state lives in the URL so opening an order from a row and coming back
   // restores the page + filters (see useUrlListState).
+  //
+  // `type` here is the DOCUMENT type — unlike Orders.tsx, where the same key is
+  // the customer type. The order-side filters below are `status` / `payment` /
+  // `hidden`, matching the Orders page so a habit carries between the two.
   const [urlInit, setUrlState] = useUrlListState({
     page: 1, q: '', type: '', customer: '', range: 'all', from: '', to: '',
+    status: [] as string[], payment: [] as string[], hidden: '',
   })
 
   const [viewingOrder, setViewingOrder] = useState<OrderWithItems | null>(null)
@@ -148,6 +167,26 @@ export default function Invoices() {
   const [customStart, setCustomStart] = useState(urlInit.from)
   const [customEnd, setCustomEnd] = useState(urlInit.to)
   const [customerFilter, setCustomerFilter] = useState(urlInit.customer)
+  // Filters on the ORDER behind the document (migration 00119), mirroring the
+  // Orders page. The register is read to see what is owed, so "which of these
+  // invoices belong to an order still waiting for payment" is the whole point.
+  //
+  // 🚨 These must stay PLAIN STATE, never a value derived per render. The
+  // `filters` memo below closes over them and feeds the fetch effect's dep
+  // array: a derived `Array.from(new Set(...))` (as Orders.tsx builds its own)
+  // would hand `filters` a fresh identity every render and the effect would
+  // refetch forever.
+  //
+  // 🚨 The seed is FILTERED against the known set. `order_status` is a Postgres
+  // ENUM, so `/invoices?status=garbage` from a hand-edited or stale URL is not
+  // an empty result — it is a 22P02 that PostgREST returns as a 400, and since
+  // the list and the stat cards share one Promise.all it blanks the whole page
+  // with a raw Postgres message. `payment_method` is TEXT and needs no guard.
+  const [statusFilter, setStatusFilter] = useState<string[]>(
+    () => urlInit.status.filter(s => STATUS_FILTER_ORDER.includes(s)),
+  )
+  const [paymentFilter, setPaymentFilter] = useState<string[]>(urlInit.payment)
+  const [hiddenFilter, setHiddenFilter] = useState(urlInit.hidden)
 
   const goToPage = (next: number) => { setPage(next); setUrlState({ page: next }) }
 
@@ -184,7 +223,16 @@ export default function Invoices() {
     customer: customerFilter,
     dateStart: dateRangeBounds?.start,
     dateEnd: dateRangeBounds?.end,
-  }), [debouncedSearch, typeFilter, customerFilter, dateRangeBounds])
+    status: statusFilter,
+    paymentMethod: paymentFilter,
+    // Gated on isOwner HERE rather than at seed time, because usePermission
+    // resolves after the first render — seeding would drop an owner's own
+    // `?hidden=only` link. The control itself is `hidden: !isOwner`, and
+    // countActiveFilters / chipRow / resetFilters all skip a hidden def, so
+    // without this gate an owner's shared link hands a manager an empty list
+    // with no badge, no chip and nothing to clear.
+    hidden: (isOwner ? hiddenFilter || undefined : undefined) as DocumentListFilters['hidden'],
+  }), [debouncedSearch, typeFilter, customerFilter, dateRangeBounds, statusFilter, paymentFilter, hiddenFilter, isOwner])
 
   // Debounce the search box (~300ms after typing stops) before hitting the DB.
   useEffect(() => {
@@ -210,6 +258,9 @@ export default function Invoices() {
       range: dateRangePreset,
       from: dateRangePreset === 'custom' ? customStart : '',
       to: dateRangePreset === 'custom' ? customEnd : '',
+      status: statusFilter,
+      payment: paymentFilter,
+      hidden: hiddenFilter,
     })
   }, [filters, sortField, sortDirection]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -433,6 +484,7 @@ export default function Invoices() {
   }
 
   const hasFilters = searchQuery || typeFilter || customerFilter || dateRangePreset !== 'all'
+    || statusFilter.length > 0 || paymentFilter.length > 0 || !!filters.hidden
 
   const filterDefs = useMemo<FilterDef[]>(() => [
     {
@@ -474,13 +526,67 @@ export default function Invoices() {
       onChange: setCustomerFilter,
       allLabel: t('documents.allCustomers'),
     },
-  ], [t, typeFilter, dateRangePreset, customers, customerFilter])
+    {
+      // The ORDER's status, not the document's. Labels and values come from the
+      // shared STATUS_FILTER_ORDER / orders.status.* so this can never disagree
+      // with the Orders page about what a status is called.
+      //
+      // No per-option counts, deliberately: the Orders page takes them from
+      // get_order_stats_by_status, which counts ORDERS. On a list of documents
+      // (an order can carry an invoice AND a pakbon) that number would not be
+      // the number of rows the option produces.
+      id: 'status',
+      kind: 'multiselect',
+      label: t('orders.allStatus'),
+      value: statusFilter,
+      onChange: setStatusFilter,
+      allLabel: t('orders.allStatus'),
+      searchPlaceholder: t('orders.filterSearch'),
+      selectAllLabel: t('orders.selectAll'),
+      // `draft` stays: a draft CAN carry an issued invoice (invoiced first, set
+      // back to Concept afterwards). `cancelled` here means genuinely cancelled
+      // — documents_list already excludes trashed orders (00113).
+      options: STATUS_FILTER_ORDER.map(s => ({ value: s, label: t(`orders.status.${s}`, { defaultValue: s }) })),
+    },
+    {
+      // Only a completed order carries a payment method (00118 clears it on the
+      // way out), so this doubles as "show me what has actually been paid".
+      id: 'payment',
+      kind: 'multiselect',
+      label: t('orders.allPayment'),
+      value: paymentFilter,
+      onChange: setPaymentFilter,
+      allLabel: t('orders.allPayment'),
+      selectAllLabel: t('orders.selectAll'),
+      options: [
+        { value: 'cash', label: t('orders.payment.cash') },
+        { value: 'bank', label: t('orders.payment.bank') },
+      ],
+    },
+    {
+      // Owner-only: RLS already removes a hidden order's documents for a shop
+      // manager, so the control would do nothing for them.
+      id: 'hidden',
+      kind: 'select',
+      label: t('orders.hidden.filterLabel'),
+      icon: EyeOff,
+      hidden: !isOwner,
+      value: hiddenFilter,
+      onChange: setHiddenFilter,
+      allLabel: t('documents.allVisibility'),
+      options: [
+        { value: 'only', label: t('orders.hidden.filterHidden') },
+        { value: 'none', label: t('orders.hidden.filterVisible') },
+      ],
+    },
+  ], [t, typeFilter, dateRangePreset, customers, customerFilter, statusFilter, paymentFilter, hiddenFilter, isOwner])
 
   // An exported file is durable and forwardable, so the last screen before it
   // leaves says what is being left out.
   const exportNotice = useMemo(() => {
     const lines: string[] = []
-    const filtered = !!(filters.search || filters.type || filters.customer || filters.dateStart || filters.dateEnd)
+    const filtered = !!(filters.search || filters.type || filters.customer || filters.dateStart || filters.dateEnd
+      || filters.status.length || filters.paymentMethod.length || filters.hidden)
     if (filtered) lines.push(t('documents.export.filteredNotice'))
     // One row per DOCUMENT, so an order carrying an invoice AND a pakbon is
     // counted twice in the summable columns' "Totaal" row.
@@ -617,7 +723,7 @@ export default function Invoices() {
       )}
 
       {/* Desktop Table */}
-      <div className="hidden md:block bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+      <div className="hidden lg:block bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="w-8 h-8 text-green-600 animate-spin" />
@@ -632,7 +738,7 @@ export default function Invoices() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px]">
+            <table className="w-full min-w-[1020px]">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700">
                   <th className="pl-4 pr-2 py-3 w-10">
@@ -649,6 +755,10 @@ export default function Invoices() {
                   <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">
                     <SortHeader label="Type" field="document_type" current={sortField} direction={sortDirection} onSort={handleSort} />
                   </th>
+                  {/* The ORDER's status. Not sortable: the view exposes it, but
+                      sorting an enum gives declaration order, which reads as
+                      arbitrary next to the other three sortable columns. */}
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">{t('common.status')}</th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">
                     <SortHeader label={t('documents.documentDate')} field="generated_at" current={sortField} direction={sortDirection} onSort={handleSort} />
                   </th>
@@ -682,7 +792,7 @@ export default function Invoices() {
       </div>
 
       {/* Mobile Cards */}
-      <div className="md:hidden space-y-3">
+      <div className="lg:hidden space-y-3">
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <Loader2 className="w-8 h-8 text-green-600 animate-spin" />

@@ -939,6 +939,7 @@
     "noDocumentsMatch": "No documents match your filters",
     "generateFromOrder": "To generate new documents, go to Orders, open an order, and click the document buttons.",
     "allTypes": "All Types",
+    "allVisibility": "All documents",
     "types": {
       "invoice": "Invoice",
       "proforma": "Proforma",

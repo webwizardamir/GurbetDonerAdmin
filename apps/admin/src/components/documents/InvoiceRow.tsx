@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import type { Document, DocumentType } from '../../types'
 import { formatDateTime } from '../../utils/format'
+import StatusBadge from '../ui/StatusBadge'
 
 // Color mappings for document type icons
 const DOC_ICON_COLORS: Record<DocumentType, { bg: string; text: string }> = {
@@ -36,6 +37,8 @@ export interface InvoiceRowData {
   customerName: string
   orderNumber: string
   orderId: string
+  /** The ORDER's live status (migration 00119), already canonicalised. */
+  orderStatus: string
 }
 
 interface TypeBadgeProps {
@@ -136,6 +139,14 @@ export function InvoiceTableRow({
       <td className="px-4 py-4 whitespace-nowrap">
         <TypeBadge type={doc.document_type} onClick={onTypeFilter} t={t} />
       </td>
+      {/* Colours and label both come from StatusBadge -> statusStyle(), never a
+          local map: a second copy is how a status ends up grey under its raw
+          English enum name. */}
+      <td className="px-4 py-4 whitespace-nowrap">
+        {data.orderStatus
+          ? <StatusBadge status={data.orderStatus} />
+          : <span className="text-sm text-slate-400">&mdash;</span>}
+      </td>
       <td className="px-4 py-4 whitespace-nowrap">
         <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
           <Calendar className="w-4 h-4 shrink-0" />
@@ -219,11 +230,16 @@ export function InvoiceMobileCard({
           <div className={`w-10 h-10 rounded-xl ${iconColors.bg} flex items-center justify-center shrink-0`}>
             <FileText className={`w-5 h-5 ${iconColors.text}`} />
           </div>
-          <div>
+          <div className="min-w-0">
             <p className="font-semibold font-mono text-slate-900 dark:text-white">
               {doc.document_number}
             </p>
-            <TypeBadge type={doc.document_type} onClick={onTypeFilter} t={t} />
+            {/* Wraps rather than overflowing: a long status label beside the
+                type badge is what pushes the action buttons off a phone. */}
+            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+              <TypeBadge type={doc.document_type} onClick={onTypeFilter} t={t} />
+              {data.orderStatus && <StatusBadge status={data.orderStatus} />}
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
