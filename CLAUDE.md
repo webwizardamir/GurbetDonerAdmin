@@ -50,7 +50,7 @@ Not yet fully live. Check these before assuming a feature works:
   auto-generate on order save (`ensureOrderInvoice`), so anyone paying one wires money to the wrong
   account. **Replace before real invoicing.** Documents already issued render from a frozen
   `snapshot` and will not heal.
-- **Custom domain `gurbetdoner.nl`.** The link-preview card in `apps/admin/index.html` (`og:image`
+- **Custom domain `www.gurbetdoner.nl`** (the apex 308-redirects to it). The link-preview card in `apps/admin/index.html` (`og:image`
   → `public/og-image.png`, 1200×630) uses that absolute URL; change both if the domain moves.
 - **Analytics hidden** (`features.analytics = false` in `config/tenant.ts`).
 
