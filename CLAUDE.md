@@ -31,8 +31,14 @@ One Vercel app, one Supabase database:
 
 A push to `main` rebuilds the Vercel project. **Vercel never deploys `supabase/`.** Committing a
 migration is not applying it, and committing an edge function is not deploying it. Apply migrations
-with the Supabase MCP `apply_migration`; deploy functions from the **repo root**:
-`npx supabase functions deploy <fn> --project-ref dvpnvulxkccurqkpqqnx --no-verify-jwt`.
+with the Supabase MCP `apply_migration`, or from the repo root with
+`npx supabase db query --remote=dvpnvulxkccurqkpqqnx --yes -f <file.sql>` (CLI v3; the plain
+`--remote` form fails because the repo is not `supabase link`ed). Deploy functions from the
+**repo root**:
+`npx supabase@2 functions deploy <fn> --project-ref dvpnvulxkccurqkpqqnx --no-verify-jwt`.
+🚨 **Pin `supabase@2` for deploys and `secrets set`.** CLI v3 refuses this repo's `config.toml`
+(`inbucket ... no longer supported`). Read-only v3 commands (`db query`, `secrets list`,
+`functions list`) work. On this Windows machine PowerShell blocks `npx.ps1`: use `npx.cmd` or cmd.exe.
 `--no-verify-jwt` is **mandatory** for the cron-secret / public functions
 (`plan-delivery-route`, `process-invoice-reminders`, `portal-request-code`, `sync-email-status`) —
 MCP and the CLI default it to true and 401 the cron.
@@ -44,8 +50,19 @@ Not yet fully live. Check these before assuming a feature works:
   They read `project_url` + `reminder_cron_secret` from **Vault, which is empty**. Do not enable
   until the secrets exist — a half-configured dunning job mails real customers.
 - **No edge secrets set** (no `RESEND_API_KEY`, `RESEND_FROM_ADDRESS`, `GOOGLE_MAPS_API_KEY`,
-  `RENDER_ENDPOINT_URL`/`RENDER_SECRET`). Email and route planning cannot work yet, and
-  renderer-dependent steps **self-skip silently**.
+  `RENDER_ENDPOINT_URL`/`RENDER_SECRET`; verified 2026-12-11). Email and route planning cannot work
+  yet, and renderer-dependent steps **self-skip silently**.
+- **Email = Resend (decided 2026-12-11, Hostinger SMTP rejected** because it loses the
+  delivered/bounced tracking `sync-email-status` feeds into the Outbox and reminder badges). Pending,
+  owner-side: verify `gurbetdoner.nl` in Resend (DNS records in Hostinger's zone), create a
+  **full-access** key (a sending-only key cannot read status), and set `RESEND_API_KEY` +
+  `RESEND_FROM_ADDRESS` himself (`npx supabase@2 secrets set ...`) so the key never passes through
+  a chat. Then: confirm with `secrets list` and send one test mail. Cron + Vault stay off until
+  separately decided.
+- **All orders were wiped on 2026-12-11** (trial data; `supabase/scripts/2026-12-11-wipe-orders.sql`):
+  orders, documents, sends, refunds, reminders and route plans deleted, stock left untouched, order
+  and document counters reset to 1. Everything removed is in schema **`backup_20261211`** (also the
+  pre-00120 catalog rows), REVOKEd from app roles. **Do not drop it** without the owner's say-so.
 - 🚨 **`document_settings` still carries MELEK's BTW / KvK / IBAN as placeholders.** Invoices
   auto-generate on order save (`ensureOrderInvoice`), so anyone paying one wires money to the wrong
   account. **Replace before real invoicing.** Documents already issued render from a frozen
