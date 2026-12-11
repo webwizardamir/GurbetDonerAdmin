@@ -10,10 +10,21 @@
          unpainted. Deliberately NO maximum-scale / user-scalable=no: that blocks
          pinch-zoom and fails WCAG 1.4.4. iOS focus-zoom is handled by font-size. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <!-- Shared by both tenant builds; applyTenant() sets the real title and
-         favicon at runtime (see src/config/tenant.ts). Kept brand-neutral so
-         neither tenant flashes the other's name before React mounts. -->
-    <title>B2B Portal</title>
+    <!-- Link previews (WhatsApp, iMessage, Slack...) never run JavaScript, so the
+         title and card must be static here. Without them a shared link fell back
+         to the favicon. og:image must be an ABSOLUTE url. -->
+    <title>Gurbet Döner</title>
+    <meta name="description" content="Bestelportaal van Gurbet Döner, shoarmavlees groothandel." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Gurbet Döner" />
+    <meta property="og:title" content="Gurbet Döner" />
+    <meta property="og:description" content="Bestelportaal van Gurbet Döner, shoarmavlees groothandel." />
+    <meta property="og:image" content="https://gurbetdoner.nl/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Gurbet Döner, shoarmavlees groothandel" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://gurbetdoner.nl/og-image.png" />
     <!-- Set the theme class BEFORE first paint. Header.tsx applies it in a
          useEffect, which runs after React mounts, so a dark-mode user saw a
          white flash on every load. Must stay in sync with Header.tsx's

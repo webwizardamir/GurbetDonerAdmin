@@ -50,7 +50,8 @@ Not yet fully live. Check these before assuming a feature works:
   auto-generate on order save (`ensureOrderInvoice`), so anyone paying one wires money to the wrong
   account. **Replace before real invoicing.** Documents already issued render from a frozen
   `snapshot` and will not heal.
-- **No custom domain** (free `*.vercel.app`). Portal login links carry that hostname.
+- **Custom domain `gurbetdoner.nl`.** The link-preview card in `apps/admin/index.html` (`og:image`
+  → `public/og-image.png`, 1200×630) uses that absolute URL; change both if the domain moves.
 - **Analytics hidden** (`features.analytics = false` in `config/tenant.ts`).
 
 ### Forked from a shared repo (2026-08-26)
@@ -492,11 +493,11 @@ Two edge functions via Resend: `send-document-email` (manual, PDF attached) and
 `process-invoice-reminders` (auto dunning + statements + internal nudges).
 
 ### Sender
-`from` = the project-wide **`RESEND_FROM_ADDRESS`** edge secret, read by both functions; it overrides
-the code fallback. 🚨 **The hardcoded fallback is still `debiteuren@melekhalalfood.nl`**, left over
-from the shared repo and pointing at a domain this project does not own. Resend will refuse it, so it
-fails closed rather than impersonating — but `RESEND_FROM_ADDRESS` **must** be set as an edge secret
-(on a domain verified in this Resend account) before any mail can go out.
+`from` = the project-wide **`RESEND_FROM_ADDRESS`** edge secret. There is **no code fallback**: the
+Melek address inherited from the shared repo was removed, and `send-document-email`,
+`process-invoice-reminders` and `portal-request-code` fail closed when the secret is missing.
+🚨 As of 2026-12-11 **neither `RESEND_API_KEY` nor `RESEND_FROM_ADDRESS` is set**, and no mail has
+ever been sent from this project. Both must be set (sender on a domain verified in Resend) first.
 Public-site forms only expose `info@` mailto links; those POSTs are logged, not emailed.
 
 ### Branded HTML shell
@@ -640,8 +641,13 @@ whole policy with an explicit `document_type <> 'payment_overview'` term. **Any 
 4. Trash/restore/purge reuse the `cancelled` transition rather than new stock code.
 
 ### Pricing
-1. Products support kg / piece / zak / doos with independent pricing; customer-specific prices can
-   override any unit.
+1. 🚨 **The catalog is kg-only (00120).** Gurbet sells everything by the kilo. CHECK constraints pin
+   `products.unit_type`/`stock_unit_type`, `product_unit_prices`, `price_list_items` and
+   `customer_prices` (or NULL) to `kg`; pickers read **`CATALOG_UNIT_TYPES`** (`constants/unitTypes.ts`).
+   The `unit_type` enum and `UNIT_TYPES` keep piece/zak/doos **only to render history**:
+   `order_items` has no such CHECK, and `OrderForm` loads a legacy non-kg line untouched (no reprice,
+   no price remembering, its `legacyCostCents` preserved). Do not widen the catalog again without
+   removing those constraints deliberately.
 2. **Resolution chain:** `customer_prices` → `price_list_items` (active only) → `product_unit_prices`
    → `base_price`. Cost chain (`resolveLineCostCents`): list cost → unit cost → product cost → 0.
 3. **Sold price and cost are snapshotted immutably on the line.** Price changes never touch history.
@@ -665,7 +671,7 @@ whole policy with an explicit `document_type <> 'payment_overview'` term. **Any 
      (picker add, the reprice effect — now 1:1, and `changeUnitType` — now just switches the unit).
      Re-adding any collapses the customer's separate lines.
    - The scanner is **not in daily use yet**; if scans start duplicating lines, check the `merge` flag
-     through `addProduct` → `addProductWithUnitType` → `handleUnitTypeSelect`, not the removed logic.
+     through `addProduct` → `addProductWithUnitType`, not the removed logic.
    - Accepted limitation: with one product+unit split across lines at *different* edited prices, only
      the first is remembered for next time.
 
