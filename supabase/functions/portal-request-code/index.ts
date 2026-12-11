@@ -137,8 +137,12 @@ async function provisionAndSend(admin: any, email: string): Promise<void> {
 // deno-lint-ignore no-explicit-any
 async function sendCodeEmail(admin: any, recipient: string, companyName: string, billingCountry: string | null, code: string): Promise<void> {
   const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')
-  const FROM_ADDRESS = Deno.env.get('RESEND_FROM_ADDRESS') || 'debiteuren@melekhalalfood.nl'
-  if (!RESEND_API_KEY) return
+  // No hardcoded fallback: this project owns no sending domain until the secret names one.
+  const FROM_ADDRESS = Deno.env.get('RESEND_FROM_ADDRESS')
+  if (!RESEND_API_KEY || !FROM_ADDRESS) {
+    console.error('portal-request-code: RESEND_API_KEY and RESEND_FROM_ADDRESS must both be set')
+    return
+  }
 
   const { data: settings } = await admin
     .from('document_settings')
