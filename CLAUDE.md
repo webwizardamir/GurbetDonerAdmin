@@ -56,7 +56,7 @@ Not yet fully live. Check these before assuming a feature works:
   delivered/bounced tracking `sync-email-status` feeds into the Outbox and reminder badges). Pending,
   owner-side: verify `gurbetdoner.nl` in Resend (DNS records in Hostinger's zone), create a
   **full-access** key (a sending-only key cannot read status), and set `RESEND_API_KEY` +
-  `RESEND_FROM_ADDRESS` himself (`npx supabase@2 secrets set ...`) so the key never passes through
+  `RESEND_FROM_ADDRESS` on their own machine (`npx supabase@2 secrets set ...`) so the key never passes through
   a chat. Then: confirm with `secrets list` and send one test mail. Cron + Vault stay off until
   separately decided.
 - **All orders were wiped on 2026-12-11** (trial data; `supabase/scripts/2026-12-11-wipe-orders.sql`):
