@@ -30,7 +30,7 @@ import {
   withoutOwnerOnlyColumns,
   marginPct,
 } from '../utils/export'
-import { UNIT_TYPES, isUnitType, unitTypeUiLabel } from '../constants/unitTypes'
+import { UNIT_TYPES, CATALOG_UNIT_TYPES, isUnitType, unitTypeUiLabel } from '../constants/unitTypes'
 import { useTableSort } from '../hooks/useTableSort'
 import { useUrlListState } from '../hooks/useUrlListState'
 import { useAuth } from '../context/AuthContext'
@@ -173,7 +173,8 @@ export default function PriceListDetail() {
       product_name: g.product?.name ?? '',
       tax_rate: g.visibleItems.find(it => it.tax_rate != null)?.tax_rate ?? null,
     }
-    for (const u of UNIT_TYPES) {
+    // Catalog units only (kg): the wide columns are priceListWideExportColumns'.
+    for (const u of CATALOG_UNIT_TYPES) {
       const it = g.visibleItems.find(i => i.unit_type === u)
       row[`price_${u}`] = it ? effectivePrice(it).price : null
       if (isOwner) row[`cost_${u}`] = it ? (resolveItemCostCents(it) || null) : null

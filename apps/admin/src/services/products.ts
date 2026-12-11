@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import type { Product, UnitType } from '../types'
+import { CATALOG_UNIT, CATALOG_UNIT_TYPES } from '../constants/unitTypes'
 
 export interface ProductFilters {
   search?: string
@@ -179,11 +180,13 @@ export async function createProduct(product: {
     sku: product.sku || null,
     barcode: product.barcode || null,
     category_id: product.category_id || null,
-    unit_type: product.unit_type,
+    // Catalog is kg-only (CHECK constraint): whatever the caller passed, the
+    // product is sold and stocked per kg.
+    unit_type: CATALOG_UNIT,
     base_price: product.base_price,
     tax_rate: product.tax_rate ?? 9.00,
     stock_quantity: product.stock_quantity ?? 0,
-    stock_unit_type: product.stock_unit_type || product.unit_type,
+    stock_unit_type: CATALOG_UNIT,
     track_stock: product.track_stock ?? true,
     description: product.description || null,
     // Explicit null when absent: the CHECK rejects 0, and NULL is the real
@@ -238,10 +241,17 @@ export async function updateProduct(
     default_piece_weight_kg?: number | null
   }
 ): Promise<Product> {
+  // Catalog is kg-only (CHECK constraint): a unit written here is always kg.
+  const payload = {
+    ...updates,
+    ...(updates.unit_type !== undefined ? { unit_type: CATALOG_UNIT } : {}),
+    ...(updates.stock_unit_type !== undefined ? { stock_unit_type: CATALOG_UNIT } : {}),
+  }
+
   // Try with unit_prices first
   let { data, error } = await supabase
     .from('products')
-    .update(updates)
+    .update(payload)
     .eq('id', id)
     .select(`*, category:categories(*), unit_prices:product_unit_prices(*)`)
     .single()
@@ -250,7 +260,7 @@ export async function updateProduct(
     // Table doesn't exist yet, retry without unit_prices
     const result = await supabase
       .from('products')
-      .update(updates)
+      .update(payload)
       .eq('id', id)
       .select(`*, category:categories(*)`)
       .single()
@@ -396,49 +406,61 @@ export async function upsertProductsFromImport(
     product_code?: string
     created_by?: string
   }
-  const updates: Array<{ id: string; payload: ProductRow; prices: Partial<Record<UnitType, number>> }> = []
-  const inserts: Array<{ payload: ProductRow; prices: Partial<Record<UnitType, number>> }> = []
+  type Prices = Partial<Record<UnitType, number>>
+  const updates: Array<{ id: string; payload: ProductRow; prices: Prices; cost?: number }> = []
+  const inserts: Array<{ payload: ProductRow; prices: Prices; cost?: number }> = []
 
   for (const row of rows) {
     const code = row.product_code?.trim() || null
     const matchedId = code ? existing[code] : undefined
 
+    // Catalog is kg-only: every imported product is a kg product, priced from
+    // its kg price, whatever default_unit_type the caller passed.
     const base: ProductRow = {
       name: row.name,
       category_id: row.category_id ?? null,
-      unit_type: row.default_unit_type,
+      unit_type: CATALOG_UNIT,
       sku: row.sku?.trim() || null,
       barcode: row.barcode?.trim() || null,
       tax_rate: row.tax_rate ?? 9.00,
       stock_quantity: row.stock_quantity ?? 0,
-      stock_unit_type: row.default_unit_type,
+      stock_unit_type: CATALOG_UNIT,
       track_stock: row.track_stock ?? true,
       description: row.description ?? null,
-      base_price: row.unit_prices[row.default_unit_type] ?? 0,
+      base_price: row.unit_prices[CATALOG_UNIT] ?? 0,
       ...(row.cost_cents !== undefined && row.cost_cents !== null ? { cost_cents: row.cost_cents } : {}),
     }
 
+    const cost = row.cost_cents ?? undefined
     if (matchedId) {
-      updates.push({ id: matchedId, payload: { ...base, id: matchedId }, prices: row.unit_prices })
+      updates.push({ id: matchedId, payload: { ...base, id: matchedId }, prices: row.unit_prices, cost })
     } else {
       const insertPayload: ProductRow = { ...base, created_by: userId, ...(code ? { product_code: code } : {}) }
-      inserts.push({ payload: insertPayload, prices: row.unit_prices })
+      inserts.push({ payload: insertPayload, prices: row.unit_prices, cost })
     }
   }
 
-  // Run the product-row upsert and insert in parallel — two round-trips
-  // instead of 2N for the old per-row implementation.
-  const [updateRes, insertRes] = await Promise.all([
-    updates.length > 0
-      ? supabase.from('products').upsert(updates.map(u => u.payload), { onConflict: 'id' })
-      : Promise.resolve({ error: null }),
+  // Run the product-row upserts and insert in parallel. Updates are split by
+  // whether the row carries a cost: PostgREST nulls a key missing from some rows
+  // of one batch, so a mixed batch would wipe the cost of rows with a blank
+  // Kostprijs cell (same trap as upsertPriceListItems).
+  const updatesWithCost = updates.filter(u => u.cost !== undefined).map(u => u.payload)
+  const updatesNoCost = updates.filter(u => u.cost === undefined).map(u => u.payload)
+  const upsertProducts = (batch: ProductRow[]) =>
+    batch.length > 0
+      ? supabase.from('products').upsert(batch, { onConflict: 'id' })
+      : Promise.resolve({ error: null })
+  const [updateResCost, updateResNoCost, insertRes] = await Promise.all([
+    upsertProducts(updatesWithCost),
+    upsertProducts(updatesNoCost),
     inserts.length > 0
       ? supabase.from('products').insert(inserts.map(i => i.payload)).select('id')
       : Promise.resolve({ error: null, data: [] as { id: string }[] }),
   ])
 
-  if (updateRes.error) {
-    result.errors.push(`Bulk update: ${updateRes.error.message}`)
+  const updateError = updateResCost.error ?? updateResNoCost.error
+  if (updateError) {
+    result.errors.push(`Bulk update: ${updateError.message}`)
   } else {
     result.updated = updates.length
   }
@@ -451,24 +473,33 @@ export async function upsertProductsFromImport(
     result.created = insertedIds.length
   }
 
-  // Bulk-upsert unit prices for all rows (updates + inserts) in one round-trip.
+  // Bulk-upsert unit prices for all rows (updates + inserts).
   // Inserts come back in input order from PostgREST so we zip by index.
-  type UnitPriceRow = { product_id: string; unit_type: UnitType; price: number }
-  const unitPrices: UnitPriceRow[] = []
-  const addPrices = (productId: string, prices: Partial<Record<UnitType, number>>) => {
+  // The imported Kostprijs is written onto the kg row too: the cost chain reads
+  // the unit row before products.cost_cents, so writing only the product would
+  // make an edited Kostprijs silently ineffective. Rows without a cost go in a
+  // separate batch so their existing unit cost is never nulled.
+  type UnitPriceRow = { product_id: string; unit_type: UnitType; price: number; cost_cents?: number }
+  const withCost: UnitPriceRow[] = []
+  const noCost: UnitPriceRow[] = []
+  const addPrices = (productId: string, prices: Prices, cost?: number) => {
     for (const [unit_type, price] of Object.entries(prices) as [UnitType, number][]) {
+      // Only catalog units (kg) are written; the DB CHECK rejects any other.
+      if (!(CATALOG_UNIT_TYPES as readonly string[]).includes(unit_type)) continue
       if (typeof price === 'number' && price >= 0) {
-        unitPrices.push({ product_id: productId, unit_type, price })
+        if (cost !== undefined) withCost.push({ product_id: productId, unit_type, price, cost_cents: cost })
+        else noCost.push({ product_id: productId, unit_type, price })
       }
     }
   }
-  for (const u of updates) addPrices(u.id, u.prices)
-  for (let i = 0; i < insertedIds.length; i++) addPrices(insertedIds[i].id, inserts[i].prices)
+  for (const u of updates) addPrices(u.id, u.prices, u.cost)
+  for (let i = 0; i < insertedIds.length; i++) addPrices(insertedIds[i].id, inserts[i].prices, inserts[i].cost)
 
-  if (unitPrices.length > 0) {
+  for (const batch of [withCost, noCost]) {
+    if (batch.length === 0) continue
     const { error } = await supabase
       .from('product_unit_prices')
-      .upsert(unitPrices, { onConflict: 'product_id,unit_type' })
+      .upsert(batch, { onConflict: 'product_id,unit_type' })
     if (error) result.errors.push(`Unit prices bulk upsert: ${error.message}`)
   }
 

@@ -34,6 +34,9 @@ interface PortalOrderItem {
   // as on the invoice PDF they were emailed.
   piece_count?: number | string | null
   piece_weight_kg?: number | string | null
+  // The LINE's own unit (get_portal_order emits oi.unit_type). Authoritative:
+  // the catalog is kg-only now, but a historical line may still be piece/zak/doos.
+  unit_type?: string | null
   unit_price_cents: number
   line_total_cents: number
   product?: { name: string; unit_type: string }
@@ -258,7 +261,7 @@ export default function PortalOrderDetail() {
                   <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400">
                     {formatQuantityWithUnit(
                       item.quantity,
-                      item.product?.unit_type || 'piece',
+                      item.unit_type || item.product?.unit_type || 'kg',
                       t
                     )}
                     {formatPieceBreakdown(catchWeightPartsOf(item)) && (

@@ -115,12 +115,10 @@ export default function PriceListImport({
 
     const seenKeys = new Set<string>()
 
-    // (price column header → unit_type) lookup
+    // (price column header → unit_type) lookup. Catalog is kg-only: the
+    // template carries one price column and the database rejects any other unit.
     const priceColumns: Array<[string, UnitType]> = [
-      ['Prijs per kg (€)',   'kg'],
-      ['Prijs per stuk (€)', 'piece'],
-      ['Prijs per zak (€)',  'zak'],
-      ['Prijs per doos (€)', 'doos'],
+      ['Prijs per kg (€)', 'kg'],
     ]
 
     const validated: ValidatedRow[] = rows.map(source => {
@@ -151,10 +149,7 @@ export default function PriceListImport({
         const price = parseNumber(raw)
         if (price === null || !Number.isFinite(price) || price < 0) {
           errors.push({
-            field: header === 'Prijs per kg (€)' ? 'PrijsKg'
-              : header === 'Prijs per stuk (€)' ? 'PrijsStuk'
-              : header === 'Prijs per zak (€)' ? 'PrijsZak'
-              : 'PrijsDoos',
+            field: 'PrijsKg',
             message: t('priceLists.import.invalidPrice'),
           })
           continue

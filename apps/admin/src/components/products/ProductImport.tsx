@@ -7,7 +7,6 @@ import { useAuth } from '../../context/AuthContext'
 import {
   PRODUCT_TEMPLATE_COLUMNS,
   TEMPLATE_HEADERS,
-  UNIT_TYPE_VALUES,
   VALID_TAX_RATES,
   downloadProductTemplate,
 } from '../../utils/productTemplate'
@@ -17,7 +16,7 @@ import {
   fetchAllProducts,
   type ImportProductInput,
 } from '../../services/products'
-import type { UnitType } from '../../types'
+import { CATALOG_UNIT } from '../../constants/unitTypes'
 
 interface ProductImportProps {
   onClose: () => void
@@ -107,11 +106,10 @@ export default function ProductImport({ onClose, onComplete }: ProductImportProp
       const name = trimOrNull(getValue(source, 'Naam'))
       const sku = trimOrNull(getValue(source, 'SKU'))
       const barcode = trimOrNull(getValue(source, 'Barcode'))
-      const unitTypeRaw = trimOrNull(getValue(source, 'Standaard eenheid'))?.toLowerCase()
+      // Catalog is kg-only: the template has one price column and no unit
+      // column. Old templates with Stuk/Zak/Doos columns still parse, but those
+      // columns are ignored.
       const priceKg = parseNumber(getValue(source, 'Prijs per kg (€)'))
-      const priceStuk = parseNumber(getValue(source, 'Prijs per stuk (€)'))
-      const priceZak = parseNumber(getValue(source, 'Prijs per zak (€)'))
-      const priceDoos = parseNumber(getValue(source, 'Prijs per doos (€)'))
       const costEur = parseNumber(getValue(source, 'Kostprijs (€)'))
       const taxPct = parseNumber(getValue(source, 'BTW %'))
       const stock = parseNumber(getValue(source, 'Voorraad'))
@@ -120,20 +118,11 @@ export default function ProductImport({ onClose, onComplete }: ProductImportProp
 
       if (!name) errors.push({ field: 'Naam', message: t('products.import.requiredField', { field: 'Naam' }) })
 
-      if (!unitTypeRaw) {
-        errors.push({ field: 'StandaardEenheid', message: t('products.import.requiredField', { field: 'Standaard eenheid' }) })
-      } else if (!UNIT_TYPE_VALUES.includes(unitTypeRaw as UnitType)) {
-        errors.push({ field: 'StandaardEenheid', message: t('products.import.invalidUnit', { value: unitTypeRaw }) })
+      if (priceKg === null) {
+        errors.push({ field: 'PrijsKg', message: t('products.import.requiredField', { field: 'Prijs per kg' }) })
+      } else if (Number.isNaN(priceKg) || priceKg < 0) {
+        errors.push({ field: 'PrijsKg', message: t('products.import.invalidPrice') })
       }
-
-      const priceChecks: Array<[string, number | null]> = [
-        ['PrijsKg', priceKg], ['PrijsStuk', priceStuk], ['PrijsZak', priceZak], ['PrijsDoos', priceDoos],
-      ]
-      priceChecks.forEach(([field, val]) => {
-        if (val !== null && (Number.isNaN(val) || val < 0)) {
-          errors.push({ field, message: t('products.import.invalidPrice') })
-        }
-      })
       if (costEur !== null && (Number.isNaN(costEur) || costEur < 0)) {
         errors.push({ field: 'Kostprijs', message: t('products.import.invalidPrice') })
       }
@@ -156,13 +145,8 @@ export default function ProductImport({ onClose, onComplete }: ProductImportProp
         seenSkus.add(sku.toLowerCase())
       }
 
-      const unitType = (unitTypeRaw as UnitType) || 'piece'
-
-      const unit_prices: Partial<Record<UnitType, number>> = {}
-      if (priceKg !== null) unit_prices.kg = Math.round(priceKg * 100)
-      if (priceStuk !== null) unit_prices.piece = Math.round(priceStuk * 100)
-      if (priceZak !== null) unit_prices.zak = Math.round(priceZak * 100)
-      if (priceDoos !== null) unit_prices.doos = Math.round(priceDoos * 100)
+      const unit_prices: ImportProductInput['unit_prices'] = {}
+      if (priceKg !== null) unit_prices[CATALOG_UNIT] = Math.round(priceKg * 100)
 
       const parsed: ImportProductInput | null = errors.length > 0 || !name
         ? null
@@ -171,7 +155,7 @@ export default function ProductImport({ onClose, onComplete }: ProductImportProp
           sku,
           name,
           barcode,
-          default_unit_type: unitType,
+          default_unit_type: CATALOG_UNIT,
           unit_prices,
           cost_cents: costEur !== null ? Math.round(costEur * 100) : null,
           tax_rate: taxPct,

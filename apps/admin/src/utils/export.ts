@@ -10,7 +10,7 @@
 
 import { customerTypeLabel } from '../constants/customerType'
 import { orderStatusLabelNl } from '../constants/orderStatus'
-import { UNIT_TYPES, unitTypeExportLabel } from '../constants/unitTypes'
+import { CATALOG_UNIT_TYPES, unitTypeExportLabel } from '../constants/unitTypes'
 
 // Format date for export (DD-MM-YYYY)
 export function formatExportDate(dateString: string | null | undefined): string {
@@ -76,7 +76,9 @@ export const OWNER_ONLY_EXPORT_KEYS = new Set([
   'total_revenue',
   // Per-unit COGS (products + wide price-list exports). Listed individually
   // because withoutOwnerOnlyColumns matches keys EXACTLY — 'cost_cents' does
-  // not cover these. The startsWith guard below is the backstop.
+  // not cover these. The startsWith guard below is the backstop. The catalog
+  // is kg-only now, so only cost_kg is still produced; the other three stay
+  // listed because they are harmless and keep the gate closed if a unit returns.
   'cost_kg',
   'cost_piece',
   'cost_zak',
@@ -120,14 +122,9 @@ export const formatExportUnit = unitTypeExportLabel
  * silently the moment anyone marks the column summable or sortable.
  */
 export interface UnitPriceExportFields {
+  // Catalog is kg-only (CATALOG_UNIT_TYPES), so only the kg pair is produced.
   price_kg: number | null
-  price_piece: number | null
-  price_zak: number | null
-  price_doos: number | null
   cost_kg?: number | null
-  cost_piece?: number | null
-  cost_zak?: number | null
-  cost_doos?: number | null
 }
 
 type UnitPriceSource = {
@@ -169,9 +166,9 @@ export function withUnitPriceColumns<T extends UnitPriceSource>(
   }
 
   const out = { ...row } as T & UnitPriceExportFields
-  for (const u of UNIT_TYPES) {
-    out[`price_${u}` as 'price_kg'] = priceByUnit.get(u) ?? null
-    if (opts.includeCost) out[`cost_${u}` as 'cost_kg'] = costByUnit.get(u) ?? null
+  for (const u of CATALOG_UNIT_TYPES) {
+    out[`price_${u}`] = priceByUnit.get(u) ?? null
+    if (opts.includeCost) out[`cost_${u}`] = costByUnit.get(u) ?? null
   }
   return out
 }
@@ -453,26 +450,19 @@ export const productExportColumns = [
   { key: 'name', header: 'Naam' },
   { key: 'sku', header: 'SKU' },
   { key: 'barcode', header: 'Barcode' },
-  // The product's DEFAULT unit and its price. Kept as-is: persisted
-  // export:products prefs reference these keys.
-  { key: 'unit_type', header: 'Eenheid', format: formatExportUnit },
+  // The product's price (base_price). Key kept: persisted export:products prefs
+  // reference it. The catalog is kg-only, so the old 'Eenheid' column (always
+  // "kg") was dropped; stale prefs naming it are discarded by ExportMenu.
   { key: 'base_price', header: 'Prijs', format: (v: unknown) => formatExportCurrency(v as number) },
-  // Per-unit prices, attached by withUnitPriceColumns. defaultOff: a product
-  // priced in several units is the exception, and eight extra columns would make
-  // a first-time PDF unreadable — tick the one you need in the export dialog.
-  // Headers match the importable template (productTemplate.ts) verbatim.
+  // The kg unit-price row, attached by withUnitPriceColumns. defaultOff: it
+  // normally equals base_price. Header matches the importable template
+  // (productTemplate.ts) verbatim.
   { key: 'price_kg',    header: 'Prijs per kg (€)',   format: (v: unknown) => formatExportCurrency(v as number), defaultOff: true },
-  { key: 'price_piece', header: 'Prijs per stuk (€)', format: (v: unknown) => formatExportCurrency(v as number), defaultOff: true },
-  { key: 'price_zak',   header: 'Prijs per zak (€)',  format: (v: unknown) => formatExportCurrency(v as number), defaultOff: true },
-  { key: 'price_doos',  header: 'Prijs per doos (€)', format: (v: unknown) => formatExportCurrency(v as number), defaultOff: true },
   // OWNER ONLY (OWNER_ONLY_EXPORT_KEYS). cost_cents is already in the fetchProducts
   // payload; it was simply never exposed as a column.
   { key: 'cost_cents', header: 'Kostprijs', format: (v: unknown) => formatExportCurrency(v as number) },
-  // OWNER ONLY. Per-unit COGS — see OWNER_ONLY_EXPORT_KEYS.
+  // OWNER ONLY. kg COGS from the unit-price row — see OWNER_ONLY_EXPORT_KEYS.
   { key: 'cost_kg',    header: 'Kostprijs per kg (€)',   format: (v: unknown) => formatExportCurrency(v as number), defaultOff: true },
-  { key: 'cost_piece', header: 'Kostprijs per stuk (€)', format: (v: unknown) => formatExportCurrency(v as number), defaultOff: true },
-  { key: 'cost_zak',   header: 'Kostprijs per zak (€)',  format: (v: unknown) => formatExportCurrency(v as number), defaultOff: true },
-  { key: 'cost_doos',  header: 'Kostprijs per doos (€)', format: (v: unknown) => formatExportCurrency(v as number), defaultOff: true },
   { key: 'margin_pct', header: 'Marge %', format: (_v: unknown, row: Record<string, unknown>) =>
     formatExportPercent(marginPct(row?.base_price as number, row?.cost_cents as number)) },
   { key: 'tax_rate', header: 'BTW %', format: (v: unknown) => v ? `${v}%` : '' },
@@ -530,30 +520,24 @@ export const priceListItemExportColumns = [
 
 /**
  * Price-list detail, "Per product" shape: one row per product, one price column
- * per unit type — the same grain the on-screen table shows.
+ * per CATALOG unit (kg only on this tenant) — the same grain the on-screen table
+ * shows.
  *
  * This is a REPORT, not an importable file. PriceListImport hard-fails unless
- * all 14 template headers are present, and a round-trip guarantee that one
+ * every template header is present, and a round-trip guarantee that one
  * unticked checkbox silently breaks is worse than none. The importable file is
  * "Sjabloon downloaden" (utils/priceListTemplate.ts), right next to this menu.
  *
- * No per-unit margin columns on purpose: there is one margin per unit, and four
- * more columns for a number the per-unit shape already carries is not worth the
- * width. Cost columns are OWNER ONLY — same four keys as the products export.
+ * No margin column on purpose: the per-unit shape already carries it. The cost
+ * column is OWNER ONLY, same key as the products export.
  */
 export const priceListWideExportColumns = [
   { key: 'product_code', header: 'Product ID' },
   { key: 'product_name', header: 'Naam' },
   { key: 'price_kg',    header: 'Prijs per kg (€)',   format: (v: unknown) => formatExportCurrency(v as number) },
-  { key: 'price_piece', header: 'Prijs per stuk (€)', format: (v: unknown) => formatExportCurrency(v as number) },
-  { key: 'price_zak',   header: 'Prijs per zak (€)',  format: (v: unknown) => formatExportCurrency(v as number) },
-  { key: 'price_doos',  header: 'Prijs per doos (€)', format: (v: unknown) => formatExportCurrency(v as number) },
   { key: 'tax_rate',    header: 'BTW %', format: (v: unknown) => v != null ? `${v}%` : '' },
   // OWNER ONLY (OWNER_ONLY_EXPORT_KEYS).
   { key: 'cost_kg',    header: 'Kostprijs per kg (€)',   format: (v: unknown) => formatExportCurrency(v as number) },
-  { key: 'cost_piece', header: 'Kostprijs per stuk (€)', format: (v: unknown) => formatExportCurrency(v as number) },
-  { key: 'cost_zak',   header: 'Kostprijs per zak (€)',  format: (v: unknown) => formatExportCurrency(v as number) },
-  { key: 'cost_doos',  header: 'Kostprijs per doos (€)', format: (v: unknown) => formatExportCurrency(v as number) },
 ]
 
 // Customer products summary (one row per (product, unit_type))

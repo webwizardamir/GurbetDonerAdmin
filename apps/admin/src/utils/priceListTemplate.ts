@@ -5,7 +5,7 @@
  * product's own pricing to the price list's overlay.
  *
  * For an existing list, "Download current items" emits every product as a
- * row; only products that are on the list have their Prijs* / BtwPercent
+ * row; only products that are on the list have their PrijsKg / BtwPercent
  * columns filled. Cost / stock / track-stock columns are blanked because
  * they don't apply at the list level.
  */
@@ -18,6 +18,7 @@ import {
   type PriceOverlay,
 } from './productTemplate'
 import type { UnitType } from '../types'
+import { CATALOG_UNIT } from '../constants/unitTypes'
 
 /** Build a blank product-template-format file for a price list. */
 export async function downloadBlankPriceListTemplate(): Promise<void> {
@@ -43,7 +44,8 @@ export async function downloadCurrentPriceList(
   const tax = new Map<string, number>()
   for (const it of items) {
     // Cost-only rows (null price) carry no price to export — skip them.
-    if (it.price_cents != null) {
+    // Only kg prices: the template has a single Prijs per kg column.
+    if (it.price_cents != null && it.unit_type === CATALOG_UNIT) {
       if (!prices.has(it.product_id)) prices.set(it.product_id, new Map())
       prices.get(it.product_id)!.set(it.unit_type, it.price_cents)
     }

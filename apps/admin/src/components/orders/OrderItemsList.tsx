@@ -11,6 +11,7 @@ import { formatPrice, formatPercent, profitClass, formatQuantity } from '../../u
 import { resolveDiscountCents, type DiscountType } from '../../utils/discount'
 import { isCatchWeight, formatPieceBreakdown } from '../../utils/catchWeight'
 import { useAuth } from '../../context/AuthContext'
+import { unitTypeUiLabel } from '../../constants/unitTypes'
 
 export interface OrderLineItem {
   lineId: string
@@ -33,7 +34,6 @@ export interface OrderLineItem {
   // Per-line discount input. percentage -> basis points (10% = 1000); fixed -> cents.
   discount_type?: DiscountType | null
   discount_value?: number | null
-  availableUnitTypes: { unitType: UnitType; price: number; isDefault: boolean }[]
 }
 
 interface OrderItemsListProps {
@@ -51,7 +51,6 @@ interface OrderItemsListProps {
   /** Set/clear kg-per-piece. Absent = the Stuk (kg) column is not offered. */
   onSetPieceWeight?: (lineId: string, weightKg: number | null) => void
   onRemoveItem: (lineId: string) => void
-  onChangeUnitType: (lineId: string, unitType: UnitType) => void
   onSetPrice?: (lineId: string, priceInCents: number) => void
   /** Whether a remembered customer price applies to this product+unit. */
   isRemembered?: (productId: string, unitType: UnitType) => boolean
@@ -468,7 +467,6 @@ export default function OrderItemsList({
   onSetQuantity,
   onSetPieceWeight,
   onRemoveItem,
-  onChangeUnitType,
   onSetPrice,
   isRemembered,
   onForgetPrice,
@@ -491,9 +489,10 @@ export default function OrderItemsList({
   const orderProfitCents = orderRevenue - orderCost
   const orderMargin = orderRevenue > 0 ? (orderProfitCents / orderRevenue) * 100 : 0
 
-  const getUnitTypeLabel = (unitType: UnitType): string => {
-    return t(`products.form.unitTypes.${unitType}`)
-  }
+  // The unit is no longer picked on the line: new lines are always kg (the only
+  // catalog unit). It is still shown, because a legacy order opened for editing
+  // can carry a piece/zak/doos line, which keeps its own unit.
+  const getUnitTypeLabel = (unitType: UnitType): string => unitTypeUiLabel(unitType, t)
 
   const editingItem = notesEditorLineId
     ? items.find(i => i.lineId === notesEditorLineId) || null
@@ -555,23 +554,9 @@ export default function OrderItemsList({
                         )}
                       </td>
                       <td className="px-2 py-2 align-middle">
-                        {item.availableUnitTypes.length > 1 ? (
-                          <select
-                            value={item.selectedUnitType}
-                            onChange={e => onChangeUnitType(item.lineId, e.target.value as UnitType)}
-                            className="text-sm px-2 py-1 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-green-500"
-                          >
-                            {item.availableUnitTypes.map(ut => (
-                              <option key={ut.unitType} value={ut.unitType}>
-                                {getUnitTypeLabel(ut.unitType)}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="text-slate-500 dark:text-slate-400">
-                            {getUnitTypeLabel(item.selectedUnitType)}
-                          </span>
-                        )}
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {getUnitTypeLabel(item.selectedUnitType)}
+                        </span>
                       </td>
                       <td className="px-2 py-2 align-middle text-right">
                         {onSetPrice ? (
@@ -726,23 +711,9 @@ export default function OrderItemsList({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {item.availableUnitTypes.length > 1 ? (
-                      <select
-                        value={item.selectedUnitType}
-                        onChange={e => onChangeUnitType(item.lineId, e.target.value as UnitType)}
-                        className="text-sm px-2 py-1 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-green-500"
-                      >
-                        {item.availableUnitTypes.map(ut => (
-                          <option key={ut.unitType} value={ut.unitType}>
-                            {getUnitTypeLabel(ut.unitType)}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="text-sm text-slate-500 dark:text-slate-400">
-                        {getUnitTypeLabel(item.selectedUnitType)}
-                      </span>
-                    )}
+                    <span className="text-sm text-slate-500 dark:text-slate-400">
+                      {getUnitTypeLabel(item.selectedUnitType)}
+                    </span>
                     {onSetPrice ? (
                       <PriceInput
                         valueCents={item.unit_price}

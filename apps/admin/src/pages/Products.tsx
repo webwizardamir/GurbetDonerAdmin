@@ -31,22 +31,6 @@ import { fetchAllProducts } from '../services/products'
 import { ymdInAms } from '../utils/dateRange'
 import { formatPrice, formatPercent } from '../utils/format'
 
-// Format unit type for display
-function formatUnitType(unitType: string, t: (key: string) => string): string {
-  switch (unitType) {
-    case 'zak':
-      return t('products.units.zak')
-    case 'doos':
-      return t('products.units.doos')
-    case 'piece':
-      return t('products.units.piece')
-    case 'kg':
-      return t('products.units.kg')
-    default:
-      return unitType
-  }
-}
-
 export default function Products() {
   const { t } = useTranslation()
   const { canCreate, canEdit, canDelete } = usePermission('products')
@@ -102,14 +86,13 @@ export default function Products() {
   }, [searchQuery]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Phase 6: sortable columns
-  type ProductSortKey = 'product_code' | 'name' | 'sku' | 'unit_type' | 'stock' | 'cost' | 'price' | 'margin'
+  type ProductSortKey = 'product_code' | 'name' | 'sku' | 'stock' | 'cost' | 'price' | 'margin'
   const { sortKey, sortDir, toggleSort, sortBy } = useTableSort<ProductSortKey>('name', 'asc')
 
   const filteredProducts = useMemo(() => sortBy(products, {
     product_code: p => p.product_code ?? '',
     name:         p => p.name,
     sku:          p => p.sku ?? '',
-    unit_type:    p => p.unit_type,
     stock:        p => p.track_stock ? p.stock_quantity : -Infinity,
     cost:         p => p.cost_cents ?? 0,
     price:        p => p.base_price ?? 0,
@@ -277,7 +260,6 @@ export default function Products() {
                   <SortableTh sortKey="product_code" current={sortKey} dir={sortDir} onToggle={toggleSort} className="px-3 py-3">{t('products.id')}</SortableTh>
                   <SortableTh sortKey="name"         current={sortKey} dir={sortDir} onToggle={toggleSort}>{t('products.productName')}</SortableTh>
                   <SortableTh sortKey="sku"          current={sortKey} dir={sortDir} onToggle={toggleSort}>{t('products.sku')} / {t('products.barcode')}</SortableTh>
-                  <SortableTh sortKey="unit_type"    current={sortKey} dir={sortDir} onToggle={toggleSort}>{t('products.unitType')}</SortableTh>
                   <SortableTh sortKey="stock"        current={sortKey} dir={sortDir} onToggle={toggleSort} align="right">{t('products.stock')}</SortableTh>
                   {isOwner && (
                     <SortableTh sortKey="cost" current={sortKey} dir={sortDir} onToggle={toggleSort} align="right">{t('products.costPrice')}</SortableTh>
@@ -331,9 +313,6 @@ export default function Products() {
                           <span className="text-slate-400">-</span>
                         )}
                       </div>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-slate-600 dark:text-slate-300">
-                      {formatUnitType(product.unit_type, t)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       {product.track_stock ? (
@@ -511,9 +490,6 @@ export default function Products() {
                   <div className="text-right">
                     <div className="font-semibold text-green-600 dark:text-green-400">
                       {formatPrice(product.base_price)}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {formatUnitType(product.unit_type, t)}
                     </div>
                   </div>
                 </div>

@@ -9,17 +9,18 @@
 
 import type { Product, UnitType } from '../types'
 import { ymdInAms } from './dateRange'
+import { CATALOG_UNIT } from '../constants/unitTypes'
+
+// The catalog is kg-only (constants/unitTypes.ts → CATALOG_UNIT_TYPES), so the
+// template carries a single price column, PrijsKg, and no unit column: every
+// imported product is written as unit_type 'kg'.
 
 export type TemplateColumnKey =
   | 'ID'
   | 'Naam'
   | 'SKU'
   | 'Barcode'
-  | 'StandaardEenheid'
   | 'PrijsKg'
-  | 'PrijsStuk'
-  | 'PrijsZak'
-  | 'PrijsDoos'
   | 'Kostprijs'
   | 'BtwPercent'
   | 'Voorraad'
@@ -39,12 +40,8 @@ export const PRODUCT_TEMPLATE_COLUMNS: readonly TemplateColumn[] = [
   { key: 'Naam',              header: 'Naam',                required: true,  comment: 'Productnaam (verplicht).' },
   { key: 'SKU',               header: 'SKU',                 required: false, comment: 'Eigen SKU / artikelnummer (optioneel, uniek).' },
   { key: 'Barcode',           header: 'Barcode',             required: false, comment: 'EAN / UPC barcode (optioneel, uniek).' },
-  { key: 'StandaardEenheid',  header: 'Standaard eenheid',   required: true,  comment: 'kg, piece, zak of doos.' },
-  { key: 'PrijsKg',           header: 'Prijs per kg (€)',    required: false, comment: 'Verkoopprijs per kg, alleen invullen indien van toepassing.' },
-  { key: 'PrijsStuk',         header: 'Prijs per stuk (€)',  required: false, comment: 'Verkoopprijs per stuk.' },
-  { key: 'PrijsZak',          header: 'Prijs per zak (€)',   required: false, comment: 'Verkoopprijs per zak.' },
-  { key: 'PrijsDoos',         header: 'Prijs per doos (€)',  required: false, comment: 'Verkoopprijs per doos.' },
-  { key: 'Kostprijs',         header: 'Kostprijs (€)',       required: false, ownerOnly: true, comment: 'Inkoopprijs (alleen eigenaar).' },
+  { key: 'PrijsKg',           header: 'Prijs per kg (€)',    required: true,  comment: 'Verkoopprijs per kg. Verplicht voor een product; in een prijslijst betekent leeg: niet op deze lijst.' },
+  { key: 'Kostprijs',         header: 'Kostprijs (€)',       required: false, ownerOnly: true, comment: 'Inkoopprijs per kg (alleen eigenaar).' },
   { key: 'BtwPercent',        header: 'BTW %',               required: false, comment: '0, 9 of 21 (standaard 9).' },
   { key: 'Voorraad',          header: 'Voorraad',            required: false, comment: 'Huidige voorraad (standaard 0).' },
   { key: 'VoorraadBijhouden', header: 'Voorraad bijhouden',  required: false, comment: 'Ja of Nee (standaard Ja).' },
@@ -53,8 +50,14 @@ export const PRODUCT_TEMPLATE_COLUMNS: readonly TemplateColumn[] = [
 
 export const TEMPLATE_HEADERS = PRODUCT_TEMPLATE_COLUMNS.map(c => c.header)
 
-export const UNIT_TYPE_VALUES: UnitType[] = ['kg', 'piece', 'zak', 'doos']
 export const VALID_TAX_RATES = [0, 9, 21]
+
+/** The product's kg cost: the kg unit-price row's, else products.cost_cents for a kg product. */
+function kgCost(p: Product): number | null {
+  const row = p.unit_prices?.find(u => u.unit_type === CATALOG_UNIT)
+  if (row?.cost_cents != null) return row.cost_cents
+  return p.unit_type === CATALOG_UNIT ? (p.cost_cents ?? null) : null
+}
 
 /** Map a Product to a row keyed by template column key. */
 function productToTemplateRow(
@@ -75,11 +78,12 @@ function productToTemplateRow(
       }
     }
     // `base_price` on the products row is the canonical price for the default
-    // unit_type. Many legacy rows only have base_price and no product_unit_prices
-    // entries, so without this fallback their export columns would be blank.
-    const defaultUnit = p.unit_type as UnitType
-    if (!priceByUnit.has(defaultUnit) && typeof p.base_price === 'number' && p.base_price > 0) {
-      priceByUnit.set(defaultUnit, p.base_price)
+    // unit_type. Legacy rows may only have base_price and no product_unit_prices
+    // entries; fall back to it, but only when that default unit is kg (a doos
+    // price is not a kg price).
+    if (p.unit_type === CATALOG_UNIT && !priceByUnit.has(CATALOG_UNIT)
+      && typeof p.base_price === 'number' && p.base_price > 0) {
+      priceByUnit.set(CATALOG_UNIT, p.base_price)
     }
   }
   const eur = (cents: number | null | undefined): number | '' =>
@@ -92,12 +96,8 @@ function productToTemplateRow(
     Naam: p.name,
     SKU: p.sku ?? '',
     Barcode: p.barcode ?? '',
-    StandaardEenheid: p.unit_type,
-    PrijsKg: eur(priceByUnit.get('kg')),
-    PrijsStuk: eur(priceByUnit.get('piece')),
-    PrijsZak: eur(priceByUnit.get('zak')),
-    PrijsDoos: eur(priceByUnit.get('doos')),
-    Kostprijs: overlay ? '' : eur(p.cost_cents),
+    PrijsKg: eur(priceByUnit.get(CATALOG_UNIT)),
+    Kostprijs: overlay ? '' : eur(kgCost(p)),
     BtwPercent: taxValue,
     Voorraad: overlay ? '' : p.stock_quantity,
     VoorraadBijhouden: overlay ? '' : (p.track_stock ? 'Ja' : 'Nee'),
@@ -191,11 +191,7 @@ export async function downloadProductTemplate(
       Naam: 'Voorbeeld product',
       SKU: '',
       Barcode: '',
-      StandaardEenheid: 'kg',
       PrijsKg: 8.5,
-      PrijsStuk: '',
-      PrijsZak: '',
-      PrijsDoos: '',
       Kostprijs: 5,
       BtwPercent: 9,
       Voorraad: 0,
@@ -222,17 +218,7 @@ export async function downloadProductTemplate(
   // Data validation on enum columns — extend at least 200 rows past the
   // last data row so admins can append new products with the dropdowns intact.
   const validationLastRow = Math.max(1000, existing.length + 200)
-  const unitColIdx = cols.findIndex(c => c.key === 'StandaardEenheid') + 1
   const trackColIdx = cols.findIndex(c => c.key === 'VoorraadBijhouden') + 1
-  if (unitColIdx > 0) {
-    for (let r = 2; r <= validationLastRow; r++) {
-      sheet.getCell(r, unitColIdx).dataValidation = {
-        type: 'list',
-        allowBlank: false,
-        formulae: ['"kg,piece,zak,doos"'],
-      }
-    }
-  }
   if (trackColIdx > 0) {
     for (let r = 2; r <= validationLastRow; r++) {
       sheet.getCell(r, trackColIdx).dataValidation = {

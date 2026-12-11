@@ -10,7 +10,7 @@ import BarcodeScanner from './BarcodeScanner'
 import CustomerSelect from './CustomerSelect'
 import ProductSearch from './ProductSearch'
 import OrderItemsList from './OrderItemsList'
-import type { Customer, Product, UnitType, ProductUnitPrice, OrderStatus } from '../../types'
+import type { Customer, Product, UnitType, OrderStatus } from '../../types'
 import type { OrderWithItems } from '../../services/orders'
 import { isReverseChargeCountry, isImportedOrder } from '../../utils/vat'
 import { computeOrderTotals, resolveShippingVat, type DiscountType } from '../../utils/discount'
@@ -18,6 +18,7 @@ import { setCustomerPrice, clearCustomerPrice } from '../../services/pricing'
 import { ymdInAms } from '../../utils/dateRange'
 import { catchWeightQuantity, isCatchWeight } from '../../utils/catchWeight'
 import { ensureOrderInvoice } from '../../services/documents'
+import { CATALOG_UNIT } from '../../constants/unitTypes'
 
 interface OrderFormProps {
   onCancel: () => void
@@ -35,7 +36,7 @@ interface OrderLineItem {
   // Catch weight (migration 00117): goods counted in pieces, priced per kg.
   // Filling pieceWeightKg is what turns the line into one; the Aantal input then
   // edits pieceCount and `quantity` follows. kg lines only — the DB CHECK
-  // enforces that, and changeUnitType clears them on the way out.
+  // enforces that.
   pieceCount?: number | null
   pieceWeightKg?: number | null
   unit_price: number
@@ -46,7 +47,11 @@ interface OrderLineItem {
   // True when the user manually changed this line's price — drives the
   // "remember this customer price" auto-save on submit.
   priceEdited?: boolean
-  availableUnitTypes: { unitType: UnitType; price: number; isDefault: boolean }[]
+  // Legacy (pre kg-only) lines loaded in edit mode: the cost snapshot stored on
+  // the order_items row. The catalog now only carries a per-kg cost, so
+  // re-resolving it for a piece/zak/doos line would restate its COGS in the
+  // wrong unit. Unset on kg lines, which re-resolve as they always have.
+  legacyCostCents?: number
 }
 
 export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormProps) {
@@ -177,39 +182,28 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
   // base cost, else 0. Single source for both the owner-only COG display and the
   // persisted order_items.cost_cents snapshot — so analytics reflect negotiated
   // bulk-deal costs with no RPC changes.
-  const resolveLineCostCents = useCallback((product: Product, unitType: UnitType): number => {
+  const resolveLineCostCents = useCallback((product: Product, unitType: UnitType, legacyCostCents?: number): number => {
+    if (unitType !== CATALOG_UNIT && typeof legacyCostCents === 'number') return legacyCostCents
     const listCost = listItems.get(product.id)?.get(unitType)?.cost
     if (typeof listCost === 'number') return listCost
     return product.unit_prices?.find(up => up.unit_type === unitType)?.cost_cents ?? product.cost_cents ?? 0
   }, [listItems])
 
-  // Union of all unit types available for a product (product entries +
-  // anything the customer's price list adds).
-  const enumerateUnitTypes = useCallback((product: Product): { unitType: UnitType; price: number; isDefault: boolean }[] => {
-    const units = new Set<UnitType>()
-    for (const u of product.unit_prices ?? []) {
-      if (u.price != null) units.add(u.unit_type)
-    }
-    const pl = listItems.get(product.id)
-    if (pl) for (const u of pl.keys()) units.add(u)
-    if (units.size === 0) units.add(product.unit_type)
-    return Array.from(units).map(ut => ({
-      unitType: ut,
-      price: resolveEffectivePrice(product, ut),
-      isDefault: ut === product.unit_type,
-    }))
-  }, [listItems, resolveEffectivePrice])
+  // The units a product can be ADDED in. This tenant sells by the kilo only, so
+  // it is always exactly one kg entry: non-kg price-list and customer-price rows
+  // are ignored (resolveEffectivePrice only ever asks for 'kg' or the unit-less
+  // '*' wildcard). Legacy piece/zak/doos lines on existing orders are never
+  // produced here; they only arrive through the edit-mode load below.
+  const enumerateUnitTypes = useCallback((product: Product): { unitType: UnitType; price: number; isDefault: boolean }[] => (
+    [{ unitType: CATALOG_UNIT, price: resolveEffectivePrice(product, CATALOG_UNIT), isDefault: true }]
+  ), [resolveEffectivePrice])
 
   const generateLineId = () => `line-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
 
+  // No customer picked yet: catalog price only (the kg unit price, else base).
   const getProductUnitTypes = (product: Product): { unitType: UnitType; price: number; isDefault: boolean }[] => {
-    if (product.unit_prices && product.unit_prices.length > 0) {
-      return product.unit_prices
-        .filter((up: ProductUnitPrice) => up.price !== null)
-        .map((up: ProductUnitPrice) => ({ unitType: up.unit_type, price: up.price!, isDefault: up.is_default }))
-        .sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0))
-    }
-    return [{ unitType: product.unit_type, price: product.base_price, isDefault: true }]
+    const up = product.unit_prices?.find(u => u.unit_type === CATALOG_UNIT && u.price != null)
+    return [{ unitType: CATALOG_UNIT, price: typeof up?.price === 'number' ? up.price : product.base_price, isDefault: true }]
   }
 
   // Initialize form with existing order data in edit mode
@@ -228,16 +222,10 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
     if (editOrder.items && editOrder.items.length > 0) {
       const loadedItems: OrderLineItem[] = editOrder.items.map(item => {
         const product = products.find(p => p.id === item.product_id)
-        let availableUnitTypes: { unitType: UnitType; price: number; isDefault: boolean }[] = []
-        if (product?.unit_prices && product.unit_prices.length > 0) {
-          availableUnitTypes = product.unit_prices
-            .filter((up: ProductUnitPrice) => up.price !== null)
-            .map((up: ProductUnitPrice) => ({ unitType: up.unit_type, price: up.price!, isDefault: up.is_default }))
-        } else if (product) {
-          availableUnitTypes = [{ unitType: product.unit_type, price: product.base_price, isDefault: true }]
-        } else {
-          availableUnitTypes = [{ unitType: item.unit_type as UnitType, price: item.unit_price, isDefault: true }]
-        }
+        // A legacy piece/zak/doos line loads and saves exactly as stored: its
+        // unit is kept (never converted to kg) and its cost snapshot travels
+        // with it, see legacyCostCents.
+        const isLegacyUnit = item.unit_type !== CATALOG_UNIT
         return {
           lineId: generateLineId(),
           product: product || {
@@ -255,7 +243,7 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
           notes: item.notes || '',
           discount_type: item.discount_type ?? null,
           discount_value: item.discount_value ?? null,
-          availableUnitTypes,
+          ...(isLegacyUnit ? { legacyCostCents: item.cost_cents ?? 0 } : {}),
         }
       })
       setItems(loadedItems)
@@ -271,7 +259,6 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
   // across several lines, e.g. separate storages at one address).
   const addProductWithUnitType = (
     product: Product, unitType: UnitType, price: number,
-    availableUnitTypes: { unitType: UnitType; price: number; isDefault: boolean }[],
     merge = false
   ) => {
     if (merge) {
@@ -306,39 +293,20 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
       quantity: prefillWeight ? catchWeightQuantity(1, prefillWeight) : 1,
       pieceCount: prefillWeight ? 1 : null,
       pieceWeightKg: prefillWeight,
-      unit_price: price, tax_rate: product.tax_rate, availableUnitTypes,
+      unit_price: price, tax_rate: product.tax_rate,
     }])
   }
 
-  // Adding is never interrupted by a unit-type prompt: the product's default
-  // unit is applied straight away and the line's unit dropdown is where it gets
-  // changed. Multi-unit products used to open a picker modal first, which cost a
-  // click on every add even though the default is right nearly every time.
+  // Adding always yields a kg line (the only catalog unit). There is no unit
+  // picker on the line any more; the merge flag keeps its meaning (scanner
+  // increments the latest matching line, picker always adds a new one).
   const addProduct = (product: Product, merge = false) => {
-    const availableUnitTypes = selectedCustomer
+    const units = selectedCustomer
       ? enumerateUnitTypes(product)
       : getProductUnitTypes(product)
-    if (availableUnitTypes.length === 0) return
-    const defaultUnit = availableUnitTypes.find(ut => ut.isDefault) || availableUnitTypes[0]
-    addProductWithUnitType(product, defaultUnit.unitType, defaultUnit.price, availableUnitTypes, merge)
-  }
-
-  const changeUnitType = async (lineId: string, newUnitType: UnitType) => {
-    const item = items.find(i => i.lineId === lineId)
-    if (!item) return
-    const unitTypeInfo = item.availableUnitTypes.find(ut => ut.unitType === newUnitType)
-    if (!unitTypeInfo) return
-    // Duplicate product+unit lines are allowed to coexist, so just switch this
-    // line's unit type — never merge it into another matching line.
-    setItems(items.map(i => {
-      if (i.lineId !== lineId) return i
-      const next: OrderLineItem = { ...i, selectedUnitType: newUnitType, unit_price: unitTypeInfo.price }
-      // A catch-weight line's `quantity` IS its kilos, so the breakdown only
-      // means anything on a kg line (and the DB CHECK says so too). Leaving kg
-      // drops the breakdown and keeps the number the user can already see.
-      if (newUnitType !== 'kg') { next.pieceCount = null; next.pieceWeightKg = null }
-      return next
-    }))
+    const defaultUnit = units[0]
+    if (!defaultUnit) return
+    addProductWithUnitType(product, defaultUnit.unitType, defaultUnit.price, merge)
   }
 
   // The +/- buttons and the Aantal field both step the PIECE COUNT on a
@@ -393,18 +361,15 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
   // have been pre-fetched). No round-trips per item.
   useEffect(() => {
     if (!selectedCustomer || items.length === 0) return
+    // Not armed = initial edit-mode load: KEEP the stored prices (immutable
+    // sold price).
+    if (!repriceArmedRef.current) return
     const updatedItems = items.map(item => {
-      const available = enumerateUnitTypes(item.product)
-      if (available.length === 0) return item
-      // Not armed = initial edit-mode load: refresh the unit-type options for the
-      // dropdown but KEEP the stored price (immutable sold price).
-      if (!repriceArmedRef.current) return { ...item, availableUnitTypes: available }
-      const currentUnit = available.find(ut => ut.unitType === item.selectedUnitType)
-      if (currentUnit) return { ...item, unit_price: currentUnit.price, availableUnitTypes: available }
-      const defaultUnit = available.find(ut => ut.isDefault) || available[0]
-      // Same rule as changeUnitType: the piece breakdown only holds on a kg line.
-      const dropped = defaultUnit.unitType === 'kg' ? {} : { pieceCount: null, pieceWeightKg: null }
-      return { ...item, selectedUnitType: defaultUnit.unitType, unit_price: defaultUnit.price, availableUnitTypes: available, ...dropped }
+      // A legacy piece/zak/doos line has no catalog price any more: leave it
+      // exactly as it was rather than converting it to kg.
+      if (item.selectedUnitType !== CATALOG_UNIT) return item
+      const [kg] = enumerateUnitTypes(item.product)
+      return kg ? { ...item, unit_price: kg.price } : item
     })
     // Re-price in place (1:1) — never merge duplicate product+unit lines; the
     // customer may deliberately keep the same item on several separate lines.
@@ -479,7 +444,7 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
         // renders on, so a half-filled row can never reach the insert.
         piece_count: isCatchWeight(i) ? i.pieceCount! : null,
         piece_weight_kg: isCatchWeight(i) ? i.pieceWeightKg! : null,
-        cost_cents: resolveLineCostCents(i.product, i.selectedUnitType), tax_rate: effectiveTaxRate(i.tax_rate),
+        cost_cents: resolveLineCostCents(i.product, i.selectedUnitType, i.legacyCostCents), tax_rate: effectiveTaxRate(i.tax_rate),
         discount_type: i.discount_type ?? null, discount_value: i.discount_value ?? null,
         notes: i.notes?.trim() || undefined,
       }))
@@ -498,6 +463,9 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
         const seen = new Set<string>()
         const toSave = items.filter(i => {
           if (!i.priceEdited) return false
+          // customer_prices only holds kg (or unit-less) rows; a price edited on
+          // a legacy piece/zak/doos line is kept on that line, not remembered.
+          if (i.selectedUnitType !== CATALOG_UNIT) return false
           const key = `${i.product.id}|${i.selectedUnitType}`
           if (seen.has(key)) return false
           seen.add(key)
@@ -562,6 +530,8 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
     // Reprice matching lines using the remaining tiers (list / product / base).
     setItems(prev => prev.map(i => {
       if (i.product.id !== productId || i.selectedUnitType !== unitType) return i
+      // Legacy piece/zak/doos lines keep their stored price (no catalog tier).
+      if (i.selectedUnitType !== CATALOG_UNIT) return i
       const pl = listItems.get(productId)?.get(unitType)
       const up = i.product.unit_prices?.find(u => u.unit_type === unitType && u.price != null)
       const fallback = (typeof pl?.price === 'number') ? pl.price
@@ -801,7 +771,7 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
                 onAddProduct={(p) => addProduct(p, false)}
                 onOpenScanner={() => setShowScanner(true)}
                 getDisplayPrice={selectedCustomer
-                  ? (p) => resolveEffectivePrice(p, p.unit_type)
+                  ? (p) => resolveEffectivePrice(p, CATALOG_UNIT)
                   : undefined}
                 // Scope the picker to the customer's price list when one is
                 // active. Admin can edit the list to add products if they
@@ -820,7 +790,7 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
             </div>
 
             <OrderItemsList
-              items={items.map(i => ({ ...i, cost_cents: resolveLineCostCents(i.product, i.selectedUnitType) }))}
+              items={items.map(i => ({ ...i, cost_cents: resolveLineCostCents(i.product, i.selectedUnitType, i.legacyCostCents) }))}
               subtotal={subtotal}
               discountTotal={discountTotal}
               taxTotal={taxTotal}
@@ -834,7 +804,6 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
               onSetQuantity={setQuantity}
               onSetPieceWeight={setPieceWeight}
               onRemoveItem={removeItem}
-              onChangeUnitType={changeUnitType}
               onSetPrice={(lineId, priceInCents) => {
                 setItems(prev => prev.map(item =>
                   item.lineId === lineId
@@ -843,6 +812,9 @@ export default function OrderForm({ onCancel, onSuccess, editOrder }: OrderFormP
                 ))
               }}
               isRemembered={(productId, unitType) => {
+                // Remembered prices are kg (or unit-less) only; a legacy line
+                // carries its stored price, never a remembered one.
+                if (unitType !== CATALOG_UNIT) return false
                 const cp = customerPrices.get(productId)
                 return !!cp && (cp.has(unitType) || cp.has('*'))
               }}

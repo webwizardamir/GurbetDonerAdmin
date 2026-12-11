@@ -3,19 +3,13 @@ import { useTranslation } from 'react-i18next'
 import { Loader2, Package } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { useAuth } from '../../context/AuthContext'
-import type { Product, UnitType, ProductUnitPrice } from '../../types'
+import type { Product, UnitType } from '../../types'
+import { CATALOG_UNIT } from '../../constants/unitTypes'
 
 interface ProductFormProps {
   product?: Product | null
   onClose: () => void
   onSave: (data: ProductFormData) => Promise<void>
-}
-
-interface UnitPriceEntry {
-  enabled: boolean
-  priceEuros: string
-  costEuros: string
-  isDefault: boolean
 }
 
 export interface ProductFormData {
@@ -41,21 +35,17 @@ export interface ProductFormData {
   }[]
 }
 
-// Deliberately NOT constants/unitTypes.ts's UNIT_TYPES, and deliberately in a
-// different order: this array picks the FALLBACK DEFAULT unit (the `find()`s
-// below that resolve is_default when the user enables several units without
-// choosing one), so reordering it changes which unit is written to
-// products.unit_type / base_price. The order is behaviour, not presentation.
-const ALL_UNIT_TYPES: UnitType[] = ['piece', 'zak', 'doos', 'kg']
+// Catalog is kg-only (CATALOG_UNIT in constants/unitTypes.ts, enforced by CHECK
+// constraints in the database): one price per kg, one owner-only cost per kg.
+// The form always writes unit_type / stock_unit_type 'kg' and a single kg row
+// to product_unit_prices.
+const toEuros = (cents: number | null | undefined): string =>
+  cents !== null && cents !== undefined ? (cents / 100).toFixed(2) : ''
 
 export default function ProductForm({ product, onClose, onSave }: ProductFormProps) {
   const { t } = useTranslation()
   const { profile } = useAuth()
   const isOwner = profile?.role === 'owner'
-
-  const getUnitTypeLabel = (unitType: UnitType): string => {
-    return t(`products.form.unitTypes.${unitType}`)
-  }
 
   const TAX_RATE_OPTIONS = [
     { value: 9, label: t('products.form.taxRates.food') },
@@ -72,7 +62,6 @@ export default function ProductForm({ product, onClose, onSave }: ProductFormPro
   const [barcode, setBarcode] = useState('')
   const [taxRate, setTaxRate] = useState(9)
   const [stockQuantity, setStockQuantity] = useState(0)
-  const [stockUnitType, setStockUnitType] = useState<UnitType>('doos')
   const [trackStock, setTrackStock] = useState(true)
   // Typical kg per piece for catch-weight goods (a doner spit). Kept as the
   // raw typed string so the field can be emptied — empty means "no typical
@@ -80,13 +69,13 @@ export default function ProductForm({ product, onClose, onSave }: ProductFormPro
   const [defaultPieceWeight, setDefaultPieceWeight] = useState('')
   const [description, setDescription] = useState('')
 
-  // Multi-unit pricing state
-  const [unitPrices, setUnitPrices] = useState<Record<UnitType, UnitPriceEntry>>({
-    piece: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-    zak: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-    doos: { enabled: true, priceEuros: '', costEuros: '', isDefault: true },
-    kg: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-  })
+  // kg pricing state. `loadedCostCents` is the kg cost as it came from the
+  // database: a shop manager never sees the cost field, and setProductUnitPrices
+  // deletes and reinserts the row, so their save carries this value through
+  // instead of writing NULL over the owner's cost.
+  const [priceEuros, setPriceEuros] = useState('')
+  const [costEuros, setCostEuros] = useState('')
+  const [loadedCostCents, setLoadedCostCents] = useState<number | null>(null)
 
   // Populate form when editing
   useEffect(() => {
@@ -97,91 +86,28 @@ export default function ProductForm({ product, onClose, onSave }: ProductFormPro
       setTaxRate(product.tax_rate)
       setStockQuantity(product.stock_quantity || 0)
       setDefaultPieceWeight(product.default_piece_weight_kg ? String(product.default_piece_weight_kg) : '')
-      setStockUnitType(product.stock_unit_type || product.unit_type)
       setTrackStock(product.track_stock ?? true)
       setDescription(product.description || '')
 
-      // Populate unit prices from product.unit_prices or fallback to single unit_type/base_price
-      if (product.unit_prices && product.unit_prices.length > 0) {
-        const newUnitPrices: Record<UnitType, UnitPriceEntry> = {
-          piece: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-          zak: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-          doos: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-          kg: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-        }
-        product.unit_prices.forEach((up: ProductUnitPrice) => {
-          newUnitPrices[up.unit_type] = {
-            enabled: up.price !== null,
-            priceEuros: up.price !== null ? (up.price / 100).toFixed(2) : '',
-            costEuros: up.cost_cents ? (up.cost_cents / 100).toFixed(2) : '',
-            isDefault: up.is_default,
-          }
-        })
-        // Ensure at least one is marked as default
-        const hasDefault = Object.values(newUnitPrices).some(up => up.isDefault && up.enabled)
-        if (!hasDefault) {
-          const firstEnabled = ALL_UNIT_TYPES.find(ut => newUnitPrices[ut].enabled)
-          if (firstEnabled) {
-            newUnitPrices[firstEnabled].isDefault = true
-          }
-        }
-        setUnitPrices(newUnitPrices)
+      // Prefill from the kg unit-price row; else from base_price, but only when
+      // the product itself is a kg product (a legacy doos price is not a kg
+      // price). Otherwise leave empty so the user must enter a kg price.
+      const kgRow = product.unit_prices?.find(up => up.unit_type === CATALOG_UNIT)
+      if (kgRow && kgRow.price !== null) {
+        setPriceEuros(toEuros(kgRow.price))
+        setCostEuros(kgRow.cost_cents ? toEuros(kgRow.cost_cents) : '')
+        setLoadedCostCents(kgRow.cost_cents ?? null)
+      } else if (product.unit_type === CATALOG_UNIT) {
+        setPriceEuros(toEuros(product.base_price))
+        setCostEuros(product.cost_cents ? toEuros(product.cost_cents) : '')
+        setLoadedCostCents(product.cost_cents ?? null)
       } else {
-        // Fallback: use product's single unit_type and base_price
-        const newUnitPrices: Record<UnitType, UnitPriceEntry> = {
-          piece: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-          zak: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-          doos: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-          kg: { enabled: false, priceEuros: '', costEuros: '', isDefault: false },
-        }
-        newUnitPrices[product.unit_type] = {
-          enabled: true,
-          priceEuros: (product.base_price / 100).toFixed(2),
-          costEuros: product.cost_cents ? (product.cost_cents / 100).toFixed(2) : '',
-          isDefault: true,
-        }
-        setUnitPrices(newUnitPrices)
+        setPriceEuros('')
+        setCostEuros('')
+        setLoadedCostCents(null)
       }
     }
   }, [product])
-
-  const handleUnitPriceChange = (
-    unitType: UnitType,
-    field: keyof UnitPriceEntry,
-    value: string | boolean
-  ) => {
-    setUnitPrices(prev => {
-      const newPrices = { ...prev }
-
-      if (field === 'isDefault' && value === true) {
-        // Only one can be default
-        ALL_UNIT_TYPES.forEach(ut => {
-          newPrices[ut] = { ...newPrices[ut], isDefault: false }
-        })
-      }
-
-      newPrices[unitType] = { ...newPrices[unitType], [field]: value }
-
-      // If enabling, set as default if no other default exists
-      if (field === 'enabled' && value === true) {
-        const hasDefault = ALL_UNIT_TYPES.some(ut => newPrices[ut].isDefault && newPrices[ut].enabled)
-        if (!hasDefault) {
-          newPrices[unitType].isDefault = true
-        }
-      }
-
-      // If disabling the default, find another enabled one to be default
-      if (field === 'enabled' && value === false && newPrices[unitType].isDefault) {
-        newPrices[unitType].isDefault = false
-        const firstEnabled = ALL_UNIT_TYPES.find(ut => newPrices[ut].enabled && ut !== unitType)
-        if (firstEnabled) {
-          newPrices[firstEnabled].isDefault = true
-        }
-      }
-
-      return newPrices
-    })
-  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -193,60 +119,37 @@ export default function ProductForm({ product, onClose, onSave }: ProductFormPro
       return
     }
 
-    // Check at least one unit type is enabled with a valid price
-    const enabledUnits = ALL_UNIT_TYPES.filter(ut => unitPrices[ut].enabled)
-    if (enabledUnits.length === 0) {
-      setError(t('products.form.atLeastOneUnitRequired'))
+    // Price per kg is required and must be above zero: a product left at 0 after
+    // the kg-only migration (00120) would otherwise save as a free product.
+    const priceInCents = Math.round(parseFloat(priceEuros.replace(',', '.')) * 100)
+    if (priceEuros.trim() === '' || isNaN(priceInCents) || priceInCents <= 0) {
+      setError(t('products.form.invalidPrice'))
       return
     }
 
-    // Validate prices for enabled units
-    for (const ut of enabledUnits) {
-      const priceInCents = Math.round(parseFloat(unitPrices[ut].priceEuros || '0') * 100)
-      if (isNaN(priceInCents) || priceInCents < 0) {
-        setError(t('products.form.invalidPrice'))
-        return
-      }
-      if (unitPrices[ut].costEuros) {
-        const costInCents = Math.round(parseFloat(unitPrices[ut].costEuros) * 100)
+    // Cost per kg: owner-entered, or carried through unchanged for anyone else
+    let costInCents: number | null = null
+    if (isOwner) {
+      if (costEuros.trim() !== '') {
+        costInCents = Math.round(parseFloat(costEuros.replace(',', '.')) * 100)
         if (isNaN(costInCents) || costInCents < 0) {
           setError(t('products.form.invalidCost'))
           return
         }
       }
+    } else {
+      costInCents = loadedCostCents
     }
-
-    // Find default unit type
-    const defaultUnit = ALL_UNIT_TYPES.find(ut => unitPrices[ut].isDefault && unitPrices[ut].enabled)
-    if (!defaultUnit) {
-      setError(t('products.form.selectDefaultUnit'))
-      return
-    }
-
-    const defaultPrice = Math.round(parseFloat(unitPrices[defaultUnit].priceEuros || '0') * 100)
-    const defaultCost = unitPrices[defaultUnit].costEuros
-      ? Math.round(parseFloat(unitPrices[defaultUnit].costEuros) * 100)
-      : undefined
 
     try {
       setSaving(true)
-
-      // Build unit_prices array
-      const unitPricesArray = enabledUnits.map(ut => ({
-        unit_type: ut,
-        price: Math.round(parseFloat(unitPrices[ut].priceEuros || '0') * 100),
-        cost_cents: unitPrices[ut].costEuros && isOwner
-          ? Math.round(parseFloat(unitPrices[ut].costEuros) * 100)
-          : null,
-        is_default: unitPrices[ut].isDefault,
-      }))
 
       const formData: ProductFormData = {
         name: name.trim(),
         sku: sku.trim() || undefined,
         barcode: barcode.trim() || undefined,
-        unit_type: defaultUnit,
-        base_price: defaultPrice,
+        unit_type: CATALOG_UNIT,
+        base_price: priceInCents,
         tax_rate: taxRate,
         stock_quantity: stockQuantity,
         // Empty stays NULL: "no typical piece weight" is a real answer, and a 0
@@ -255,15 +158,18 @@ export default function ProductForm({ product, onClose, onSave }: ProductFormPro
         default_piece_weight_kg: defaultPieceWeight.trim() === ''
           ? null
           : Math.round(parseFloat(defaultPieceWeight.replace(',', '.')) * 1000) / 1000,
-        stock_unit_type: stockUnitType,
+        stock_unit_type: CATALOG_UNIT,
         track_stock: trackStock,
         description: description.trim() || undefined,
-        unit_prices: unitPricesArray,
+        unit_prices: [
+          { unit_type: CATALOG_UNIT, price: priceInCents, cost_cents: costInCents, is_default: true },
+        ],
       }
 
-      // Only include cost if owner
-      if (isOwner && defaultCost !== undefined) {
-        formData.cost_cents = defaultCost
+      // products.cost_cents is written by the owner only; a manager's save
+      // leaves the column untouched.
+      if (isOwner && costInCents !== null) {
+        formData.cost_cents = costInCents
       }
 
       await onSave(formData)
@@ -274,9 +180,6 @@ export default function ProductForm({ product, onClose, onSave }: ProductFormPro
       setSaving(false)
     }
   }
-
-  // Get enabled unit types for stock unit dropdown
-  const enabledUnitTypes = ALL_UNIT_TYPES.filter(ut => unitPrices[ut].enabled)
 
   return (
     <Modal
@@ -365,142 +268,69 @@ export default function ProductForm({ product, onClose, onSave }: ProductFormPro
               </select>
             </div>
 
-            {/* Unit Prices Section */}
-            <div>
-              <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
-                {t('products.form.unitPrices')} <span className="text-red-500">*</span>
-              </label>
-              <div className="border border-slate-200 dark:border-slate-600 rounded-lg overflow-x-auto">
-                <table className="w-full min-w-[420px] divide-y divide-slate-200 dark:divide-slate-600">
-                  <thead className="bg-slate-50 dark:bg-slate-700/50">
-                    <tr>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase">
-                        {t('products.unitType')}
-                      </th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase">
-                        {t('products.form.sellingPrice')}
-                      </th>
-                      {isOwner && (
-                        <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400 uppercase">
-                          {t('products.form.cogs')}
-                        </th>
-                      )}
-                      <th className="px-3 py-2 text-center text-xs font-medium text-slate-500 dark:text-slate-400 uppercase">
-                        {t('products.form.default')}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-600">
-                    {ALL_UNIT_TYPES.map(ut => (
-                      <tr
-                        key={ut}
-                        className={unitPrices[ut].enabled ? 'bg-green-50/50 dark:bg-green-900/10' : ''}
-                      >
-                        <td className="px-3 py-2">
-                          <label className="flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={unitPrices[ut].enabled}
-                              onChange={e => handleUnitPriceChange(ut, 'enabled', e.target.checked)}
-                              className="w-4 h-4 text-green-600 bg-slate-100 dark:bg-slate-700 border-slate-300 dark:border-slate-600 rounded focus:ring-green-500"
-                            />
-                            <span className="text-sm text-slate-900 dark:text-white">
-                              {getUnitTypeLabel(ut)}
-                            </span>
-                          </label>
-                        </td>
-                        <td className="px-3 py-2">
-                          <div className="relative">
-                            <span className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-500 text-sm">
-                              €
-                            </span>
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              value={unitPrices[ut].priceEuros}
-                              onChange={e => handleUnitPriceChange(ut, 'priceEuros', e.target.value)}
-                              disabled={!unitPrices[ut].enabled}
-                              className="w-24 pl-6 pr-2 py-1.5 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-1 focus:ring-green-500 disabled:opacity-50 disabled:bg-slate-100 dark:disabled:bg-slate-800"
-                              placeholder="0.00"
-                            />
-                          </div>
-                        </td>
-                        {isOwner && (
-                          <td className="px-3 py-2">
-                            <div className="relative">
-                              <span className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-500 text-sm">
-                                €
-                              </span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                value={unitPrices[ut].costEuros}
-                                onChange={e => handleUnitPriceChange(ut, 'costEuros', e.target.value)}
-                                disabled={!unitPrices[ut].enabled}
-                                className="w-24 pl-6 pr-2 py-1.5 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-1 focus:ring-green-500 disabled:opacity-50 disabled:bg-slate-100 dark:disabled:bg-slate-800"
-                                placeholder="0.00"
-                              />
-                            </div>
-                          </td>
-                        )}
-                        <td className="px-3 py-2 text-center">
-                          <input
-                            type="radio"
-                            name="defaultUnit"
-                            checked={unitPrices[ut].isDefault}
-                            onChange={() => handleUnitPriceChange(ut, 'isDefault', true)}
-                            disabled={!unitPrices[ut].enabled}
-                            className="w-4 h-4 text-green-600 bg-slate-100 dark:bg-slate-700 border-slate-300 dark:border-slate-600 focus:ring-green-500 disabled:opacity-50"
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                {t('products.form.unitPricesHelp')}
-              </p>
-            </div>
-
-            {/* Stock Section */}
+            {/* Price per kg (+ owner-only cost per kg) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t('products.stock')}
+                  {t('products.form.pricePerKg')} <span className="text-red-500">*</span>
                 </label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 text-sm">€</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={priceEuros}
+                    onChange={e => setPriceEuros(e.target.value)}
+                    className="w-full pl-7 pr-12 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-green-500"
+                    placeholder="0.00"
+                    required
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 text-sm">/ kg</span>
+                </div>
+              </div>
+              {isOwner && (
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    {t('products.form.costPerKg')}
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 text-sm">€</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={costEuros}
+                      onChange={e => setCostEuros(e.target.value)}
+                      className="w-full pl-7 pr-12 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-green-500"
+                      placeholder="0.00"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 text-sm">/ kg</span>
+                  </div>
+                </div>
+              )}
+            </div>
+            <p className="-mt-2 text-xs text-slate-500 dark:text-slate-400">
+              {t('products.form.pricePerKgHelp')}
+            </p>
+
+            {/* Stock, counted in kg */}
+            <div>
+              <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {t('products.stock')}
+              </label>
+              <div className="relative">
                 <input
                   type="number"
                   min="0"
                   step="any"
                   value={stockQuantity}
                   onChange={e => setStockQuantity(parseFloat(e.target.value) || 0)}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-green-500"
+                  className="w-full pl-3 pr-10 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:opacity-50"
                   placeholder="0"
                   disabled={!trackStock}
                 />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t('products.form.stockUnit')}
-                </label>
-                <select
-                  value={stockUnitType}
-                  onChange={e => setStockUnitType(e.target.value as UnitType)}
-                  disabled={!trackStock || enabledUnitTypes.length === 0}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:opacity-50"
-                >
-                  {enabledUnitTypes.map(ut => (
-                    <option key={ut} value={ut}>
-                      {getUnitTypeLabel(ut)}
-                    </option>
-                  ))}
-                  {enabledUnitTypes.length === 0 && (
-                    <option value="">{t('products.form.noUnitEnabled')}</option>
-                  )}
-                </select>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 text-sm">kg</span>
               </div>
             </div>
 

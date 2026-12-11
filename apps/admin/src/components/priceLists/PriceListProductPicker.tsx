@@ -5,7 +5,8 @@ import Modal from '../ui/Modal'
 import { fetchProducts } from '../../services/products'
 import { upsertPriceListItems, type ImportPriceListItemInput } from '../../services/priceLists'
 import { useAuth } from '../../context/AuthContext'
-import { UNIT_TYPES as ALL_UNITS } from '../../constants/unitTypes'
+// Catalog is kg-only: one kg row per product.
+import { CATALOG_UNIT_TYPES as ALL_UNITS } from '../../constants/unitTypes'
 import type { Product, UnitType } from '../../types'
 
 const SEARCH_LIMIT = 50
@@ -39,9 +40,9 @@ interface Draft {
   costs: Partial<Record<UnitType, string>>
 }
 
-// Always return all four unit types so a price can be set for the list even when
-// the product itself has no price for that unit (e.g. it only sells per piece).
-// Units the product already prices are prefilled; the rest start blank.
+// One row per CATALOG unit (kg only on this tenant), prefilled from the product's
+// kg price when it has one and blank otherwise. A legacy non-kg default price is
+// never offered as a kg price: it falls outside CATALOG_UNIT_TYPES.
 function unitRowsFor(p: Product): UnitRow[] {
   const byUnit = new Map<UnitType, { price: number | null; cost: number }>()
   for (const u of p.unit_prices ?? []) {

@@ -115,17 +115,18 @@ export default function Analytics() {
         </div>
       </div>
 
-      {/* Granular entity filters (slice profit by customer / product / payment / unit).
+      {/* Granular entity filters (slice profit by customer / product / payment / type).
           Inventory tab has no order dimension, so it's hidden there. Order-grained tabs
           (Orders/Customers/Financial) only honour customer + payment server-side, so the
-          product/unit pickers are hidden there to avoid a misleading no-op. */}
+          product picker is hidden there to avoid a misleading no-op. No unit picker:
+          the tenant sells by the kilo only. */}
       {activeTab !== 'inventory' && (
         <EntityFilter
           value={filters}
           onChange={setFilters}
           dims={
             activeTab === 'overview' || activeTab === 'products'
-              ? ['customer', 'product', 'payment', 'unit', 'customerType']
+              ? ['customer', 'product', 'payment', 'customerType']
               : ['customer', 'payment', 'customerType']
           }
         />

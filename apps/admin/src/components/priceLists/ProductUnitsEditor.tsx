@@ -4,7 +4,8 @@ import { Loader2, Save, AlertCircle } from 'lucide-react'
 import Modal from '../ui/Modal'
 import { upsertPriceListItems, deletePriceListItem, type PriceListItemWithProduct, type ImportPriceListItemInput } from '../../services/priceLists'
 import { useAuth } from '../../context/AuthContext'
-import { UNIT_TYPES as ALL_UNITS } from '../../constants/unitTypes'
+// Catalog is kg-only: the editor offers (and writes) only the kg row.
+import { CATALOG_UNIT_TYPES as ALL_UNITS } from '../../constants/unitTypes'
 import type { UnitType } from '../../types'
 
 const centsToEuroStr = (cents: number) => (cents / 100).toFixed(2).replace('.', ',')
@@ -23,9 +24,8 @@ interface Props {
 }
 
 /**
- * Per-product unit editor for a price list. Shows ALL four unit types so the
- * owner can add prices for units that were never set, and edit the ones that
- * are. Prefills from the price list's own values (not product defaults) so
+ * Per-product unit editor for a price list. Shows the catalog units (kg only
+ * on this tenant) so the owner can add a price that was never set, or edit it. Prefills from the price list's own values (not product defaults) so
  * re-saving never clobbers an existing custom price/cost. Both price and the
  * cost-of-goods override are editable and independent — a blank field inherits
  * the product default. Cost + margin are owner-only.

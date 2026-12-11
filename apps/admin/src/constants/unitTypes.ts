@@ -14,16 +14,26 @@
 import type { UnitType } from '../types'
 
 /**
- * Canonical order for anything that ENUMERATES unit types: filters, per-unit
- * export columns, the wide price-list row. Matches the column order of the
- * importable Excel template (Prijs per kg / stuk / zak / doos) so a wide export
- * and the template read the same left-to-right.
- *
- * NOTE: `components/products/ProductForm.tsx` keeps its own ALL_UNIT_TYPES in a
- * DIFFERENT order on purpose — there the array picks the fallback default unit,
- * so its order is behavioural, not cosmetic. Do not collapse it onto this one.
+ * Canonical order for anything that ENUMERATES the units stored data may
+ * carry (historical order lines, filters over them). For what the catalog
+ * OFFERS or WRITES, use CATALOG_UNIT_TYPES below.
  */
 export const UNIT_TYPES: readonly UnitType[] = ['kg', 'piece', 'zak', 'doos'] as const
+
+/**
+ * The units the CATALOG offers and writes: products, unit prices, price lists,
+ * customer prices, imports and exports. This tenant sells by the kilo only, and
+ * the database enforces it with CHECK constraints on products / product_unit_prices
+ * / price_list_items (= 'kg') and customer_prices (NULL or 'kg').
+ *
+ * UNIT_TYPES above stays the full set because historical order_items still carry
+ * piece/zak/doos and must keep rendering. Use UNIT_TYPES to INTERPRET stored data,
+ * CATALOG_UNIT_TYPES to OFFER or WRITE a unit.
+ */
+export const CATALOG_UNIT_TYPES = ['kg'] as const
+export type CatalogUnitType = (typeof CATALOG_UNIT_TYPES)[number]
+/** The one catalog unit, for call sites that need a scalar rather than a list. */
+export const CATALOG_UNIT: CatalogUnitType = 'kg'
 
 export function isUnitType(v: unknown): v is UnitType {
   return typeof v === 'string' && (UNIT_TYPES as readonly string[]).includes(v)
