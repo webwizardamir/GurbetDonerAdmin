@@ -49,24 +49,23 @@ Not yet fully live. Check these before assuming a feature works:
 - **Both `pg_cron` jobs are `active = false`** (`process-invoice-reminders`, `sync-email-status`).
   They read `project_url` + `reminder_cron_secret` from **Vault, which is empty**. Do not enable
   until the secrets exist — a half-configured dunning job mails real customers.
-- **No edge secrets set** (no `RESEND_API_KEY`, `RESEND_FROM_ADDRESS`, `GOOGLE_MAPS_API_KEY`,
-  `RENDER_ENDPOINT_URL`/`RENDER_SECRET`; verified 2026-12-11). Email and route planning cannot work
-  yet, and renderer-dependent steps **self-skip silently**.
-- **Email = Resend (decided 2026-12-11, Hostinger SMTP rejected** because it loses the
-  delivered/bounced tracking `sync-email-status` feeds into the Outbox and reminder badges). Pending,
-  owner-side: verify `gurbetdoner.nl` in Resend (DNS records in Hostinger's zone), create a
-  **full-access** key (a sending-only key cannot read status), and set `RESEND_API_KEY` +
-  `RESEND_FROM_ADDRESS` on their own machine (`npx supabase@2 secrets set ...`) so the key never passes through
-  a chat. Then: confirm with `secrets list` and send one test mail. Cron + Vault stay off until
-  separately decided.
+- **`RESEND_API_KEY` + `RESEND_FROM_ADDRESS` are set** (2026-12-25, `Gurbet Doner <info@gurbetdoner.nl>`).
+  Still **not** set: `GOOGLE_MAPS_API_KEY`, `RENDER_ENDPOINT_URL`/`RENDER_SECRET`,
+  `REMINDER_CRON_SECRET`. Route planning cannot work yet, and renderer-dependent steps
+  **self-skip silently**.
+- **Email = Resend, MANUAL SENDING ONLY** (client decision, 2026-12-25: no automatic customer mail
+  for now). `gurbetdoner.nl` is verified in Resend. Cron + Vault stay off and every toggle in
+  Settings → Reminders stays off until the client asks. Delivery status therefore only updates via
+  the Outbox refresh button. Portal login codes do go out: the customer requests those. Hostinger
+  SMTP was rejected because it loses the delivered/bounced tracking.
+- **`gurbetdoner.nl` has no MX records** (checked 2026-12-25), so replies to `info@` cannot arrive.
 - **All orders were wiped on 2026-12-11** (trial data; `supabase/scripts/2026-12-11-wipe-orders.sql`):
   orders, documents, sends, refunds, reminders and route plans deleted, stock left untouched, order
   and document counters reset to 1. Everything removed is in schema **`backup_20261211`** (also the
   pre-00120 catalog rows), REVOKEd from app roles. **Do not drop it** without the owner's say-so.
-- 🚨 **`document_settings` still carries MELEK's BTW / KvK / IBAN as placeholders.** Invoices
-  auto-generate on order save (`ensureOrderInvoice`), so anyone paying one wires money to the wrong
-  account. **Replace before real invoicing.** Documents already issued render from a frozen
-  `snapshot` and will not heal.
+- **Company details in `document_settings` are Gurbet's own** (BTW / KvK / IBAN confirmed by the
+  owner 2026-12-25). Documents already issued render from a frozen `snapshot` and will not heal if
+  these change.
 - **Custom domain `www.gurbetdoner.nl`** (the apex 308-redirects to it). The link-preview card in `apps/admin/index.html` (`og:image`
   → `public/og-image.png`, 1200×630) uses that absolute URL; change both if the domain moves.
 - **Analytics hidden** (`features.analytics = false` in `config/tenant.ts`).
@@ -513,8 +512,7 @@ Two edge functions via Resend: `send-document-email` (manual, PDF attached) and
 `from` = the project-wide **`RESEND_FROM_ADDRESS`** edge secret. There is **no code fallback**: the
 Melek address inherited from the shared repo was removed, and `send-document-email`,
 `process-invoice-reminders` and `portal-request-code` fail closed when the secret is missing.
-🚨 As of 2026-12-11 **neither `RESEND_API_KEY` nor `RESEND_FROM_ADDRESS` is set**, and no mail has
-ever been sent from this project. Both must be set (sender on a domain verified in Resend) first.
+Both are set since 2026-12-25; the sender must stay on a domain verified in Resend.
 Public-site forms only expose `info@` mailto links; those POSTs are logged, not emailed.
 
 ### Branded HTML shell

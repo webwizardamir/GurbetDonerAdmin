@@ -73,8 +73,10 @@ export const tenant: TenantConfig = {
   name: 'Gurbet Doner',
   logo,
   logoAlt: 'Gurbet Doner',
-  // No support/contact mailbox yet -- deliberately unset so the UI omits the
-  // link rather than showing a dead address. Fill in when there is one.
+  // No support/contact MAILBOX yet: gurbetdoner.nl has no MX records, so the
+  // email fields stay unset rather than showing an address that bounces.
+  portalContactPhone: '071 - 542 44 74',
+  portalContactPhoneHref: '+31715424474',
   languages: ['nl', 'en', 'tr'],
   features: {
     // Hidden at launch by client request. Owner-gated server-side regardless.
