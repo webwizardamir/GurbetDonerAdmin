@@ -63,9 +63,20 @@ Not yet fully live. Check these before assuming a feature works:
   orders, documents, sends, refunds, reminders and route plans deleted, stock left untouched, order
   and document counters reset to 1. Everything removed is in schema **`backup_20261211`** (also the
   pre-00120 catalog rows), REVOKEd from app roles. **Do not drop it** without the owner's say-so.
+- **Second, smaller wipe on 2027-01-02** (`supabase/scripts/2027-01-02-wipe-test-order.sql`): one test
+  order and its invoice, counters back to 1. Backup in schema **`backup_20270102`**, same rule.
 - **Company details in `document_settings` are Gurbet's own** (BTW / KvK / IBAN confirmed by the
   owner 2026-12-25). Documents already issued render from a frozen `snapshot` and will not heal if
-  these change.
+  these change. The payment term is `payment_terms_days` (11); keep `{days}` in
+  `payment_terms_text`, never a typed number, or the invoice text and the due date drift apart.
+- **Go-live is 1 January 2027. Waiting on the client:**
+  - Legal name: documents say *Gurbet Doner BV*, the bank account holder is *Gurbet Shoarma B.V.*
+    The invoice must carry the name registered under KvK 56166850. Settle before real invoicing.
+  - A working mailbox for `info@gurbetdoner.nl`, or another reply address (see the MX note above).
+  - Email header colour: still Melek's green (`BRAND` in all four shell copies) while the PDFs are
+    blue. Left as is on purpose until the client decides.
+- **The in-app send button is untested end to end.** Direct Resend sends were delivered on
+  2026-12-25, but `send-document-email` has not been exercised from a logged-in session.
 - **Custom domain `www.gurbetdoner.nl`** (the apex 308-redirects to it). The link-preview card in `apps/admin/index.html` (`og:image`
   → `public/og-image.png`, 1200×630) uses that absolute URL; change both if the domain moves.
 - **Analytics hidden** (`features.analytics = false` in `config/tenant.ts`).
@@ -999,6 +1010,12 @@ beside `discount` and are deliberately untouched.
 **`get_order_performance` is the exception to watch:** its `subtotal` column stays **gross** (returned
 beside `discount_amount`/`tax_amount`/`total`, an invoice-style breakdown); only its `profit` and
 `profit_margin` moved. A blanket replace there corrupts the display column.
+
+### 🚨 The app owns the order header, never a trigger (00121)
+`orders.subtotal/discount/tax/total` are written by `buildOrderRows` and `recalculateOrderTotals`
+(`services/orders.ts`). A legacy trigger on `order_items` used to overwrite them and counted BTW twice,
+because `order_items.total` already includes BTW. **Never add a totals trigger back.** Any new code that
+writes `order_items` must save the header itself. Orders in `backup_20261211` still carry the wrong totals.
 
 ### Profit base is ALWAYS ex-VAT
 `order_items.total` and `orders.total` **include BTW**; `cost_cents` is ex-VAT.
